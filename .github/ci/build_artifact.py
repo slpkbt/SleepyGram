@@ -420,6 +420,7 @@ def cache_key(args: argparse.Namespace) -> None:
         inputs += ["Telegram/build/docker/centos_env", "Telegram/build/prepare/patches"]
     else:
         inputs += ["Telegram/build/prepare", "Telegram/build/qt_version.py"]
+        inputs += ["Telegram/build/docker/centos_env/wallet-engine-serde.patch"]
         inputs += ["Telegram/build/sync_ayu_submodules.py"]
     # Use tracked paths, but hash the rendered Dockerfile from the working tree.
     files = subprocess.check_output(["git", "ls-files", "-z", "--", *inputs], cwd=repo_root)

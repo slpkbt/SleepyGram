@@ -2131,9 +2131,14 @@ version: 2
     git checkout """ + tlottieRevision + """
 """)
 
+walletEngineSerdePatch = os.path.join(
+    os.path.dirname(scriptPath), 'docker', 'centos_env', 'wallet-engine-serde.patch',
+)
+modifiedEnv['WALLET_ENGINE_SERDE_PATCH'] = walletEngineSerdePatch
 stage('wallet-engine', """
 version: 2
 depends:patches/wallet-engine.patch
+depends:""" + glob.escape(walletEngineSerdePatch) + """
 win:
     SET "GIT_LFS_SKIP_SMUDGE=1"
 mac:
@@ -2143,6 +2148,7 @@ win_mac:
     cd wallet-engine
     git checkout """ + walletEngineRevision + """
     git apply ../patches/wallet-engine.patch
+    git apply "$WALLET_ENGINE_SERDE_PATCH"
 """)
 
 # Every Rust library is built into one archive. A Rust staticlib carries its
@@ -2159,10 +2165,11 @@ win_mac:
 # of them is repinned and a warm cache would keep the previous binding. The
 # revisions ride in the version for that, and the counter in front of them
 # flushes a cache whose generated source the CI prune had already deleted.
-# The wallet-engine patch rewrites those sources, so it is a dependency here.
+# The wallet-engine patches rewrite those sources, so they are dependencies here.
 stage('tdesktop_rust', """
 version: 2.""" + tlottieRevision + '.' + walletEngineRevision + """
 depends:patches/wallet-engine.patch
+depends:""" + glob.escape(walletEngineSerdePatch) + """
 win:
     SET "RUSTUP_HOME=%THIRDPARTY_DIR%\\rust\\rustup"
     SET "CARGO_HOME=%THIRDPARTY_DIR%\\rust\\cargo"
