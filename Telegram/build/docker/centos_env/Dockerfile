@@ -995,6 +995,7 @@ rm -rf tde2e
 EOF
 
 FROM patches AS tdesktop_rust
+COPY wallet-engine-serde.patch /usr/src/
 RUN <<EOF
 RUST_TOOLCHAIN=1.96.1
 export RUSTUP_HOME=/usr/src/rustup
@@ -1018,6 +1019,7 @@ git remote add origin https://github.com/i582/wallet-engine.git
 git fetch --depth=1 origin e59e0d89d7ee90c388bf36e3334c5b276f396697
 git reset --hard FETCH_HEAD
 git apply ../patches/wallet-engine.patch
+git apply ../wallet-engine-serde.patch || exit 1
 cd ..
 # One archive for every Rust library. Each staticlib carries its own copy of
 # the Rust standard library, so separate builds define the runtime symbols
