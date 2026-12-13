@@ -1845,10 +1845,14 @@ TextWithEntities Manager::addTargetAccountName(
 	if (!add) {
 		return title;
 	}
-	return title.append(accountNameSeparator()).append(
-		(session->user()->username().isEmpty()
-			? session->user()->name()
-			: session->user()->username()));
+	const auto local = session->localAccountName();
+	const auto username = session->user()->username();
+	const auto name = !local.isEmpty()
+		? local
+		: username.isEmpty()
+		? session->accountDisplayName()
+		: username;
+	return title.append(accountNameSeparator()).append(name);
 }
 
 QString Manager::addTargetAccountName(

@@ -1083,7 +1083,7 @@ QString SavedWindows::shellTitle(
 	}
 	const auto user = (!settings.hideAccountName
 		&& _app->domain().accountsAuthedCount() > 1)
-		? st::wrap_rtl(session->user()->name())
+		? st::wrap_rtl(session->accountDisplayName())
 		: QString();
 	return name.isEmpty()
 		? (user.isEmpty() ? u"Telegram"_q : user)

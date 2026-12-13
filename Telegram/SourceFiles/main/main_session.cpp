@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_updates.h"
 #include "api/api_user_privacy.h"
 #include "main/main_account.h"
+#include "main/main_account_name.h"
 #include "main/main_domain.h"
 #include "main/main_session_settings.h"
 #include "main/main_app_config.h"
@@ -79,6 +80,8 @@ namespace Main {
 namespace {
 
 constexpr auto kTmpPasswordReserveTime = TimeId(10);
+constexpr auto kAccountNamePrefKey = std::string_view(
+	"sleepygram.account.label");
 
 [[nodiscard]] QString ValidatedInternalLinksDomain(
 		not_null<const Session*> session) {
@@ -389,6 +392,45 @@ Account &Session::account() const {
 
 Storage::Account &Session::local() const {
 	return _account->local();
+}
+
+QString Session::localAccountName() const {
+	return local().readPref<QString>(kAccountNamePrefKey).trimmed();
+}
+
+rpl::producer<QString> Session::localAccountNameValue() const {
+	return _localAccountNameChanges.events_starting_with(
+		rpl::empty_value()
+	) | rpl::map([this] {
+		return localAccountName();
+	});
+}
+
+QString Session::accountDisplayName() const {
+	return AccountName::Display(localAccountName(), _user->name());
+}
+
+rpl::producer<QString> Session::accountDisplayNameValue() const {
+	return AccountName::DisplayValue(
+		localAccountNameValue(),
+		rpl::single(rpl::empty) | rpl::then(
+			changes().realtimeNameUpdates(_user) | rpl::to_empty
+		) | rpl::map([this] {
+			return _user->name();
+		}));
+}
+
+void Session::setLocalAccountName(QString name) {
+	name = AccountName::Normalize(std::move(name));
+	if (name == localAccountName()) {
+		return;
+	}
+	if (name.isEmpty()) {
+		local().clearPref(kAccountNamePrefKey);
+	} else {
+		local().writePref<QString>(kAccountNamePrefKey, name);
+	}
+	_localAccountNameChanges.fire({});
 }
 
 Domain &Session::domain() const {

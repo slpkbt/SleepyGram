@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_peer.h"
 #include "data/data_user.h"
 #include "lang/lang_keys.h"
+#include "main/main_account_name.h"
 #include "main/main_session.h"
 #include "main/session/send_as_peers.h"
 #include "storage/storage_account.h"
@@ -34,7 +35,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace Ayu::SendGuard {
 namespace {
 
-constexpr auto kLabelPrefKey = std::string_view("sleepygram.account.label");
 constexpr auto kColorPrefKey = std::string_view("sleepygram.account.color");
 constexpr auto kWorkPeersPrefKey = std::string_view("sleepygram.sendGuard.workPeers");
 
@@ -77,16 +77,14 @@ void SaveWorkPeers(
 [[nodiscard]] QString TrimLabel(QString text, int maxLen = 14) {
 	text = text.simplified();
 	if (text.size() > maxLen) {
-		return text.left(maxLen - 1) + QChar(0x2026);
+		const auto length = maxLen - 1;
+		const auto split = text.at(length - 1).isHighSurrogate();
+		return text.left(length - (split ? 1 : 0)) + QChar(0x2026);
 	}
 	return text;
 }
 
 } // namespace
-
-QString AccountCustomLabel(not_null<Main::Session*> session) {
-	return session->local().readPref<QString>(kLabelPrefKey).trimmed();
-}
 
 QString AccountCustomColorHex(not_null<Main::Session*> session) {
 	return session->local().readPref<QString>(kColorPrefKey).trimmed();
@@ -95,7 +93,7 @@ QString AccountCustomColorHex(not_null<Main::Session*> session) {
 QString AccountShortLabel(
 		not_null<Main::Session*> session,
 		PeerData *sendAsPeer) {
-	auto base = AccountCustomLabel(session);
+	auto base = session->localAccountName();
 	if (base.isEmpty()) {
 		base = session->user()->shortName();
 	}
@@ -132,12 +130,7 @@ void SetAccountBadge(
 		not_null<Main::Session*> session,
 		const QString &label,
 		const QString &colorHex) {
-	const auto cleanLabel = label.trimmed();
-	if (cleanLabel.isEmpty()) {
-		session->local().clearPref(kLabelPrefKey);
-	} else {
-		session->local().writePref<QString>(kLabelPrefKey, cleanLabel);
-	}
+	session->setLocalAccountName(label);
 	const auto cleanHex = colorHex.trimmed();
 	if (cleanHex.isEmpty() || !QColor(cleanHex).isValid()) {
 		session->local().clearPref(kColorPrefKey);
@@ -190,7 +183,9 @@ void ConfirmIfNeeded(
 		return;
 	}
 	const auto sendAs = session->sendAsPeers().resolveChosen(peer).get();
-	const auto from = AccountShortLabel(session, sendAs);
+	const auto from = (sendAs && sendAs != session->user())
+		? session->accountDisplayName() + u" / "_q + sendAs->name()
+		: session->accountDisplayName();
 	const auto text = (kind == ActionKind::Files)
 		? tr::lng_send_guard_confirm_files(
 			tr::now,
@@ -234,7 +229,7 @@ void ConfirmManyIfNeeded(
 		proceed();
 		return;
 	}
-	const auto from = AccountShortLabel(session);
+	const auto from = session->accountDisplayName();
 	const auto joined = workNames.join(u", "_q);
 	const auto text = (kind == ActionKind::Files)
 		? tr::lng_send_guard_confirm_files(
@@ -267,8 +262,10 @@ void ShowAccountBadgeBox(not_null<Window::SessionController*> controller) {
 			object_ptr<Ui::InputField>(
 				box,
 				st::defaultInputField,
+				Ui::InputField::Mode::SingleLine,
 				tr::lng_send_guard_badge_label_ph(),
-				AccountCustomLabel(session)));
+				session->localAccountName()));
+		labelField->setMaxLength(Main::AccountName::kLimit);
 		const auto colorField = box->addRow(
 			object_ptr<Ui::InputField>(
 				box,

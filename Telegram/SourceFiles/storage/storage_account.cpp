@@ -2128,6 +2128,9 @@ void Account::writeMap() {
 
 void Account::reset() {
 	_writeSearchSuggestionsTimer.cancel();
+	_writePrefsTimer.cancel();
+	_prefsChanged = false;
+	_prefs.clear();
 
 	auto names = collectGoodNames();
 	_draftsMap.clear();

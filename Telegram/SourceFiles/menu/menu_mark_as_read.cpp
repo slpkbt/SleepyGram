@@ -18,7 +18,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_unread_value.h"
 #include "data/data_user.h"
 #include "history/history.h"
-#include "info/profile/info_profile_values.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "ui/boxes/confirm_box.h"
@@ -169,7 +168,7 @@ void AddAllChatsAction(
 					userpic,
 					Ui::CreateChild<Ui::FlatLabel>(
 						box->verticalLayout(),
-						Info::Profile::NameValue(session->user()),
+						session->accountDisplayNameValue(),
 						box->getDelegate()->style().title));
 				auto text = rpl::combine(
 					tr::lng_context_mark_read_all_sure(),
