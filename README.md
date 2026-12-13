@@ -49,6 +49,8 @@ AyuGram brought some of the best privacy and message-preservation features to Te
 
 ## Highlights
 
+To label your own accounts, right-click an account in the switcher and choose **Rename account locally**, or open **Settings → Edit profile → Local account name**. The label stays on this device. The editor shows the original Telegram name, and you can switch back to it at any time.
+
 <table>
   <tr>
     <td width="50%" valign="top">

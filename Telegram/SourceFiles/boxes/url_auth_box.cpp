@@ -31,6 +31,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/dynamic_thumbnails.h"
 #include "ui/emoji_config.h"
 #include "ui/layers/generic_box.h"
+#include "ui/text/text_utilities.h"
 #include "ui/toast/toast.h"
 #include "ui/widgets/menu/menu_action.h"
 #include "ui/widgets/popup_menu.h"
@@ -190,7 +191,9 @@ struct SwitchAccountResult {
 		state->menu = base::make_unique_q<Ui::PopupMenu>(widget, st);
 		for (const auto &anotherSession : filtered()) {
 			const auto user = anotherSession->user();
-			const auto action = new QAction(user->name(), state->menu);
+			const auto action = new QAction(
+				Ui::Text::FixAmpersandInAction(anotherSession->accountDisplayName()),
+				state->menu);
 			QObject::connect(action, &QAction::triggered, [=] {
 				if (state->onUserChanged) {
 					state->onUserChanged(anotherSession);

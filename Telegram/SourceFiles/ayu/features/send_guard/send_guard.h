@@ -40,7 +40,6 @@ enum class ActionKind : uchar {
 	not_null<Main::Session*> session,
 	PeerData *sendAsPeer = nullptr);
 [[nodiscard]] QColor AccountAccentColor(not_null<Main::Session*> session);
-[[nodiscard]] QString AccountCustomLabel(not_null<Main::Session*> session);
 [[nodiscard]] QString AccountCustomColorHex(not_null<Main::Session*> session);
 void SetAccountBadge(
 	not_null<Main::Session*> session,

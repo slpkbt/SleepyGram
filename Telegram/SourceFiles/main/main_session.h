@@ -146,6 +146,12 @@ public:
 	}
 	bool validateSelf(UserId id);
 
+	[[nodiscard]] QString localAccountName() const;
+	[[nodiscard]] rpl::producer<QString> localAccountNameValue() const;
+	[[nodiscard]] QString accountDisplayName() const;
+	[[nodiscard]] rpl::producer<QString> accountDisplayNameValue() const;
+	void setLocalAccountName(QString name);
+
 	[[nodiscard]] Data::Changes &changes() const {
 		return *_changes;
 	}
@@ -376,6 +382,7 @@ private:
 
 	base::flat_set<not_null<Window::SessionController*>> _windows;
 	rpl::event_stream<> _windowAdded;
+	rpl::event_stream<> _localAccountNameChanges;
 	base::Timer _saveSettingsTimer;
 
 	rpl::variable<FreezeInfo> _frozen;

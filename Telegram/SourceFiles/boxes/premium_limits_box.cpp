@@ -1080,7 +1080,10 @@ void AccountsLimitBox(
 			&& account->session().premiumPossible();
 	}) | ranges::views::transform([&](not_null<Main::Account*> account) {
 		const auto user = account->session().user();
-		return Args::Entry{ user->name(), PaintUserpicCallback(user, false)};
+		return Args::Entry{
+			account->session().accountDisplayName(),
+			PaintUserpicCallback(user, false),
+		};
 	}) | ranges::views::take(defaultLimit) | ranges::to_vector;
 
 	const auto premiumPossible = !promotePossible.empty();

@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/box_content_divider.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/boxes/confirm_box.h"
+#include "ui/layers/generic_box.h"
 #include "ui/controls/button_context_menu.h"
 #include "ui/controls/userpic_button.h"
 #include "ui/new_badges.h"
@@ -77,6 +78,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ui/ayu_userpic.h"
+#include "main/main_account_name.h"
 #include "styles/style_info.h"
 
 
@@ -92,6 +94,7 @@ struct InformationHighlightTargets {
 	QPointer<Ui::RpWidget> colorButton;
 	QPointer<Ui::RpWidget> channelButton;
 	QPointer<Ui::RpWidget> addAccount;
+	QPointer<Ui::RpWidget> localAccountName;
 	QPointer<Ui::RpWidget> name;
 	QPointer<Ui::RpWidget> phone;
 	QPointer<Ui::RpWidget> username;
@@ -803,6 +806,60 @@ void SetupAccountsWrap(
 	}
 }
 
+void ShowLocalAccountNameBox(
+		not_null<Window::SessionController*> window,
+		not_null<::Main::Session*> session) {
+	const auto weak = base::make_weak(session);
+	window->show(Box([=](not_null<Ui::GenericBox*> box) {
+		if (!weak) {
+			return;
+		}
+		box->setTitle(tr::lng_local_account_rename());
+		const auto name = weak->localAccountName();
+		const auto original = box->addRow(
+			object_ptr<Ui::FlatLabel>(
+				box,
+				tr::lng_local_account_original(
+					lt_name,
+					Info::Profile::NameValue(weak->user())),
+				st::boxDividerLabel),
+			st::boxRowPadding);
+		original->setSelectable(true);
+		const auto field = box->addRow(
+			object_ptr<Ui::InputField>(
+				box,
+				st::defaultInputField,
+				Ui::InputField::Mode::SingleLine,
+				tr::lng_local_account_name(),
+				name),
+			st::boxRowPadding);
+		field->setMaxLength(::Main::AccountName::kLimit);
+		box->addRow(
+			object_ptr<Ui::FlatLabel>(
+				box,
+				tr::lng_local_account_about(),
+				st::boxDividerLabel),
+			st::boxRowPadding);
+		const auto apply = [=](QString value) {
+			const auto boxGuard = QPointer<Ui::GenericBox>(box.get());
+			if (weak) {
+				weak->setLocalAccountName(std::move(value));
+			}
+			if (boxGuard) {
+				boxGuard->closeBox();
+			}
+		};
+		const auto save = [=] { apply(field->getLastText()); };
+		field->submits() | rpl::on_next(save, field->lifetime());
+		box->addButton(tr::lng_settings_save(), save);
+		box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
+		if (!name.isEmpty()) {
+			box->addLeftButton(tr::lng_local_account_reset(), [=] { apply({}); });
+		}
+		box->setFocusCallback([=] { field->setFocusFast(); });
+	}));
+}
+
 [[nodiscard]] bool IsAltShift(Qt::KeyboardModifiers modifiers) {
 	return (modifiers & Qt::ShiftModifier) && (modifiers & Qt::AltModifier);
 }
@@ -817,18 +874,22 @@ void SetupAccountsWrap(
 	const auto session = &account->session();
 	const auto user = session->user();
 
-	auto text = rpl::single(
-		user->name()
-	) | rpl::then(session->changes().realtimeNameUpdates(
-		user
-	) | rpl::map([=] {
-		return user->name();
-	}));
+	auto text = session->accountDisplayNameValue();
 	auto result = object_ptr<Ui::SettingsButton>(
 		parent,
 		rpl::duplicate(text),
 		st::mainMenuAddAccountButton);
 	const auto raw = result.data();
+
+	rpl::combine(
+		session->localAccountNameValue(),
+		tr::lng_local_account_original(lt_name, Info::Profile::NameValue(user))
+	) | rpl::on_next([=](const QString &local, const QString &original) {
+		raw->setToolTip(local.isEmpty()
+			? QString()
+			: u"<qt>%1</qt>"_q.arg(original.toHtmlEscaped()));
+		raw->setAccessibleDescription(local.isEmpty() ? QString() : original);
+	}, raw->lifetime());
 
 	{
 		const auto container = Badge::AddRight(raw, st::mainMenuAccountLine);
@@ -909,6 +970,15 @@ void SetupAccountsWrap(
 			}, &st::menuIconNewWindow);
 			Window::AddSeparatorAndShiftUp(addAction);
 		}
+
+		addAction(tr::lng_local_account_rename(tr::now), [
+			window,
+			weak = base::make_weak(session)
+		] {
+			if (weak) {
+				ShowLocalAccountNameBox(window, weak.get());
+			}
+		}, &st::menuIconEdit);
 
 		addAction(tr::lng_profile_copy_phone(tr::now), [=] {
 			Info::Profile::CopyPhoneToClipboard(
@@ -1247,6 +1317,13 @@ void BuildInformationSection(SectionBuilder &builder) {
 	});
 	builder.add(nullptr, [] {
 		return SearchEntry{
+			.id = u"edit/local-account-name"_q,
+			.title = tr::lng_local_account_name(tr::now),
+			.keywords = { u"account"_q, u"name"_q, u"alias"_q, u"rename"_q },
+		};
+	});
+	builder.add(nullptr, [] {
+		return SearchEntry{
 			.id = u"edit/add-account"_q,
 			.title = tr::lng_menu_add_account(tr::now),
 			.keywords = { u"account"_q, u"add"_q, u"switch"_q, u"multiple"_q },
@@ -1272,6 +1349,7 @@ private:
 	QPointer<Ui::RpWidget> _colorButton;
 	QPointer<Ui::RpWidget> _channelButton;
 	QPointer<Ui::RpWidget> _addAccount;
+	QPointer<Ui::RpWidget> _localAccountName;
 	QPointer<Ui::RpWidget> _name;
 	QPointer<Ui::RpWidget> _phone;
 	QPointer<Ui::RpWidget> _username;
@@ -1305,6 +1383,7 @@ void Information::setupContent() {
 		colorButton = &_colorButton,
 		channelButton = &_channelButton,
 		addAccount = &_addAccount,
+		localAccountName = &_localAccountName,
 		name = &_name,
 		phone = &_phone,
 		username = &_username,
@@ -1337,6 +1416,16 @@ void Information::setupContent() {
 		SetupRows(container, controller, self, &targets);
 		SetupPersonalChannel(container, controller, self, &targets);
 		SetupBirthday(container, controller, self, &targets);
+		const auto accountName = AddButtonWithLabel(
+			container,
+			tr::lng_local_account_name(),
+			controller->session().localAccountNameValue(),
+			st::settingsButton,
+			{ &st::menuIconEdit });
+		accountName->setClickedCallback([=] {
+			ShowLocalAccountNameBox(controller, &controller->session());
+		});
+		targets.localAccountName = accountName;
 		SetupAccountsWrap(container, controller, &targets);
 
 		*photo = targets.photo;
@@ -1345,6 +1434,7 @@ void Information::setupContent() {
 		*colorButton = targets.colorButton;
 		*channelButton = targets.channelButton;
 		*addAccount = targets.addAccount;
+		*localAccountName = targets.localAccountName;
 		*name = targets.name;
 		*phone = targets.phone;
 		*username = targets.username;
@@ -1380,6 +1470,12 @@ void Information::setupContent() {
 				highlights->push_back({
 					u"edit/channel"_q,
 					{ channelButton->data(), { .rippleShape = true } },
+				});
+			}
+			if (*localAccountName) {
+				highlights->push_back({
+					u"edit/local-account-name"_q,
+					{ localAccountName->data(), { .rippleShape = true } },
 				});
 			}
 			if (*addAccount) {

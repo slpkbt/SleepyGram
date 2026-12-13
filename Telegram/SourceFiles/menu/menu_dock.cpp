@@ -9,7 +9,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "core/application.h"
 #include "core/core_settings.h"
-#include "data/data_user.h"
 #include "lang/lang_keys.h"
 #include "main/main_account.h"
 #include "main/main_domain.h"
@@ -37,11 +36,14 @@ void RefreshDockMenu(QMenu *menu) {
 		constexpr auto kMaxLength = 30;
 		for (const auto &account : accounts) {
 			if (account->sessionExists()) {
-				const auto name = account->session().user()->name();
+				auto name = account->session().accountDisplayName();
+				if (name.size() > kMaxLength) {
+					const auto split = name.at(kMaxLength - 1).isHighSurrogate();
+					name.truncate(kMaxLength - (split ? 1 : 0));
+					name += Ui::kQEllipsis;
+				}
 				menu->addAction(
-					(name.size() > kMaxLength)
-						? (name.mid(0, kMaxLength) + Ui::kQEllipsis)
-						: name,
+					Ui::Text::FixAmpersandInAction(std::move(name)),
 					[account] {
 						Core::App().ensureSeparateWindowFor(account);
 					});

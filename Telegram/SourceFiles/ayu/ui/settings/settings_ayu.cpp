@@ -49,7 +49,6 @@ namespace {
 struct GhostPickerState {
 	rpl::variable<uint64> selectedUserId;
 	base::unique_qptr<Ui::PopupMenu> menu;
-	Ui::LinkButton *pickerButton = nullptr;
 	Fn<void()> refreshCheckboxes;
 };
 
@@ -111,7 +110,7 @@ public:
 		setAcceptBoth(true);
 		fitToMenuWidth();
 
-		_text.setText(_st.itemStyle, user->name());
+		_text.setText(_st.itemStyle, user->session().accountDisplayName());
 		const auto goodWidth = st::defaultWhoRead.nameLeft
 			+ _text.maxWidth()
 			+ _st.itemPadding.right();
@@ -264,20 +263,17 @@ private:
 	const int _height;
 };
 
-QString GetAccountName(uint64 userId) {
+rpl::producer<QString> PickerLabelValue(uint64 userId) {
+	if (userId == 0) {
+		return tr::ayu_GhostModeGlobalSettings();
+	}
 	for (const auto &account : Core::App().domain().orderedAccounts()) {
-		if (account->sessionExists()
-			&& account->session().userId().bare == userId) {
-			return account->session().user()->name();
+		const auto session = account->maybeSession();
+		if (session && session->userId().bare == userId) {
+			return session->accountDisplayNameValue();
 		}
 	}
-	return QString("Unknown");
-}
-
-QString PickerLabel(uint64 userId) {
-	return (userId == 0)
-		? tr::ayu_GhostModeGlobalSettings(tr::now)
-		: GetAccountName(userId);
+	return rpl::single(QString("Unknown"));
 }
 
 void selectGhostProfile(GhostPickerState *state, uint64 userId) {
@@ -291,8 +287,6 @@ void selectGhostProfile(GhostPickerState *state, uint64 userId) {
 	AyuSettings::getInstance().setUseGlobalGhostMode(nowGlobal);
 
 	state->selectedUserId = userId;
-
-	state->pickerButton->setText(PickerLabel(userId));
 
 	state->refreshCheckboxes();
 
@@ -349,9 +343,13 @@ void BuildGhostEssentials(SectionBuilder &builder) {
 
 			const auto pickerButton = Ui::CreateChild<Ui::LinkButton>(
 				container.get(),
-				PickerLabel(initialUserId),
+				QString(),
 				st::ghostPickerButton);
-			state->pickerButton = pickerButton;
+			state->selectedUserId.value(
+			) | rpl::map(PickerLabelValue) | rpl::flatten_latest(
+			) | rpl::on_next([=](const QString &name) {
+				pickerButton->setText(name);
+			}, pickerButton->lifetime());
 
 			const auto arrow = Ui::CreateChild<Ui::AbstractButton>(container.get());
 			{

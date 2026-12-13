@@ -421,6 +421,12 @@ MainMenu::MainMenu(
 	) | rpl::on_next([=] {
 		moveBadge();
 	}, lifetime());
+	_controller->session().accountDisplayNameValue(
+	) | rpl::on_next([=](const QString &name) {
+		_name.setText(st::semiboldTextStyle, name, Ui::NameTextOptions());
+		moveBadge();
+		update();
+	}, lifetime());
 	_badge->setPremiumClickCallback([=] {
 		chooseEmojiStatus();
 	});
@@ -1060,15 +1066,6 @@ void MainMenu::drawName(Painter &p) {
 		- st::mainMenuCoverNameLeft
 		- _toggleAccounts->rightSkip();
 
-	const auto user = _controller->session().user();
-	if (_nameVersion < user->nameVersion()) {
-		_nameVersion = user->nameVersion();
-		_name.setText(
-			st::semiboldTextStyle,
-			user->name(),
-			Ui::NameTextOptions());
-		moveBadge();
-	}
 	p.setFont(st::semiboldFont);
 	p.setPen(st::windowBoldFg);
 	const auto badgeWidth = _badge->widget()

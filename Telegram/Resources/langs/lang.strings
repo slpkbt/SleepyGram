@@ -9716,9 +9716,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_send_guard_unmark_work" = "Unmark work chat";
 "lng_send_guard_confirm_files" = "Send files to \"{chat}\" from account \"{from}\"?";
 "lng_send_guard_confirm_forward" = "Forward messages to \"{chat}\" from account \"{from}\"?";
-"lng_send_guard_badge_button" = "Composer account badge label & color";
+"lng_local_account_rename" = "Rename account locally";
+"lng_local_account_name" = "Local account name";
+"lng_local_account_original" = "Telegram name: {name}";
+"lng_local_account_about" = "Only SleepyGram on this device uses this name. Leave it empty to use your Telegram name.";
+"lng_local_account_reset" = "Use Telegram name";
+"lng_send_guard_badge_button" = "Local account name & badge color";
 "lng_send_guard_badge_title" = "Account composer badge";
-"lng_send_guard_badge_label_ph" = "Short account label (optional)";
+"lng_send_guard_badge_label_ph" = "Local account name (optional)";
 "lng_send_guard_badge_color_ph" = "Accent color #RRGGBB (optional)";
 "lng_send_guard_badge_about" = "Leave empty to use the account short name and default profile color.";
 "lng_settings_confirm_work_files" = "Confirm sending files to work chats";

@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "settings/settings_common.h"
 #include "ui/painter.h"
+#include "ui/text/text_utilities.h"
 #include "ui/ui_utility.h"
 #include "ui/vertical_list.h"
 #include "ui/controls/userpic_button.h"
@@ -639,7 +640,9 @@ void SetupEmailLockWidget::showAccountsMenu() {
 		if (user == session->user()) {
 			continue;
 		}
-		const auto action = new QAction(user->name(), _accountsMenu);
+		const auto action = new QAction(
+			Ui::Text::FixAmpersandInAction(account->session().accountDisplayName()),
+			_accountsMenu);
 		QObject::connect(action, &QAction::triggered, [=] {
 			Core::App().domain().maybeActivate(account);
 		});

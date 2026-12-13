@@ -1473,6 +1473,7 @@ ComposeControls::ComposeControls(
 		Core::App().settings().prefChanges(
 			Core::kShowCurrentAccountInComposeKey),
 		Ayu::SendGuard::Changes() | rpl::to_empty,
+		session().accountDisplayNameValue() | rpl::skip(1) | rpl::to_empty,
 		session().sendAsPeers().updated() | rpl::to_empty
 	) | rpl::on_next([=] {
 		updateAccountMarker();
