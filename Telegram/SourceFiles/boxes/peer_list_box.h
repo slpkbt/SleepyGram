@@ -813,6 +813,8 @@ public:
 
 	~PeerListContent();
 
+	friend struct PeerListProvider;
+
 protected:
 	int resizeGetHeight(int newWidth) override;
 	void visibleTopBottomUpdated(
@@ -826,8 +828,15 @@ protected:
 	void mousePressEvent(QMouseEvent *e) override;
 	void mouseReleaseEvent(QMouseEvent *e) override;
 	void contextMenuEvent(QContextMenuEvent *e) override;
+	void keyPressEvent(QKeyEvent *e) override;
+	void focusInEvent(QFocusEvent *e) override;
+	void focusOutEvent(QFocusEvent *e) override;
 
 private:
+	[[nodiscard]] PeerListRow *a11yRowAt(int index) const;
+	[[nodiscard]] int a11yRowIndexOf(quint64 id) const;
+	[[nodiscard]] bool a11yRowCheckable() const;
+	void notifyAccessibilitySelection();
 	void refreshIndices();
 	void removeRowAtIndex(std::vector<std::unique_ptr<PeerListRow>> &from, int index);
 	void handleNameChanged(not_null<PeerData*> peer);

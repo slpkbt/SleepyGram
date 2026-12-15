@@ -121,6 +121,7 @@ GifsListWidget::GifsListWidget(
 , _previewTimer([=] { showPreview(); }) {
 	setMouseTracking(true);
 	setAttribute(Qt::WA_OpaquePaintEvent);
+	setFocusPolicy(Qt::StrongFocus);
 
 	setupSearch();
 
@@ -352,6 +353,298 @@ void GifsListWidget::inlineResultsDone(const MTPmessages_BotResults &result) {
 		it->second->nextOffset = QString();
 	}
 	checkLoadMore();
+}
+
+int GifsListWidget::accessibilityItemCount() const {
+	auto result = 0;
+	const_cast<GifsListWidget*>(this)->_mosaic.forEach(
+		[&](not_null<const LayoutItem*>) {
+			++result;
+		});
+	return result;
+}
+
+GifsListWidget::LayoutItem *GifsListWidget::accessibilityItemAt(
+		int index) const {
+	if (index < 0) {
+		return nullptr;
+	}
+	auto result = static_cast<LayoutItem*>(nullptr);
+	auto current = 0;
+	const_cast<GifsListWidget*>(this)->_mosaic.forEach(
+		[&](not_null<const LayoutItem*> item) {
+			if (current++ == index) {
+				result = const_cast<LayoutItem*>(item.get());
+			}
+		});
+	return result;
+}
+
+QAccessible::Role GifsListWidget::a11yRole() const {
+	return QAccessible::List;
+}
+
+QString GifsListWidget::a11yName() const {
+	return tr::lng_switch_gifs(tr::now);
+}
+
+QAccessible::State GifsListWidget::a11yState() const {
+	auto state = QAccessible::State();
+	state.focusable = true;
+	state.focused = hasFocus();
+	return state;
+}
+
+int GifsListWidget::a11yChildCount() const {
+	return accessibilityItemCount();
+}
+
+Ui::Accessibility::Child GifsListWidget::a11yChild(int index) const {
+	const auto count = accessibilityItemCount();
+	const auto item = accessibilityItemAt(index);
+	if (index < 0 || index >= count || !item) {
+		return {};
+	}
+	auto result = Ui::Accessibility::Child();
+	result.id = (_accessibilityGeneration << 32) | quint64(index + 1);
+	result.role = QAccessible::Button;
+	auto name = tr::lng_switch_gifs(tr::now);
+	auto description = Ui::Accessibility::Position(index + 1, count);
+	if (const auto inlineResult = item->getResult()) {
+		if (const auto title = inlineResult->getLayoutTitle(); !title.isEmpty()) {
+			name = title;
+		}
+		if (const auto details = inlineResult->getLayoutDescription();
+			!details.isEmpty()) {
+			description = u"%1, %2"_q.arg(description, details);
+		}
+	}
+	result.name = std::move(name);
+	result.description = std::move(description);
+	result.rect = _mosaic.findRect(index);
+	if (result.rect.isEmpty()) {
+		result.rect = QRect(0, 0, 1, 1);
+	}
+	result.actions = {
+		QAccessibleActionInterface::pressAction(),
+		QAccessibleActionInterface::setFocusAction(),
+	};
+	result.state.focusable = true;
+	result.state.selectable = true;
+	result.state.selected = (index == _selected);
+	result.state.focused = hasFocus() && (index == _selected);
+	return result;
+}
+
+int GifsListWidget::a11yIndexOfChild(quint64 id) const {
+	const auto generation = (id >> 32);
+	if (!id
+		|| generation != _accessibilityGeneration
+		|| !(id & 0xFFFFFFFFULL)) {
+		return -1;
+	}
+	const auto index = int((id & 0xFFFFFFFFULL) - 1);
+	return (index < accessibilityItemCount()) ? index : -1;
+}
+
+QStringList GifsListWidget::a11yActions(quint64 id) const {
+	return (id && a11yIndexOfChild(id) >= 0)
+		? QStringList{
+			QAccessibleActionInterface::pressAction(),
+			QAccessibleActionInterface::setFocusAction(),
+		}
+		: QStringList();
+}
+
+void GifsListWidget::notifyAccessibilityFocus(quint64 id) {
+	Ui::Accessibility::FocusChanged(this, id);
+	Ui::Accessibility::StateChanged(this, id);
+}
+
+// Keyboard and AT share the mouse highlight and ClickHandler so activation
+// always targets the same visible GIF cell.
+void GifsListWidget::selectAccessibilityIndex(int index) {
+	const auto count = accessibilityItemCount();
+	if (index < 0 || index >= count) {
+		return;
+	}
+	if (_selected != index) {
+		if (const auto old = _mosaic.maybeItemAt(_selected)) {
+			old->update();
+		}
+		_selected = index;
+	}
+	if (const auto item = _mosaic.maybeItemAt(index)) {
+		item->update();
+		const auto center = QPoint(item->width() / 2, item->height() / 2);
+		const auto state = item->getState(center, {});
+		ClickHandler::setActive(state.link, item);
+	}
+	if (!hasFocus()) {
+		setFocus(Qt::OtherFocusReason);
+	}
+	const auto rect = _mosaic.findRect(index);
+	if (!rect.isEmpty()) {
+		const auto visibleTop = getVisibleTop();
+		const auto visibleBottom = getVisibleBottom();
+		if (rect.top() < visibleTop) {
+			scrollTo(std::max(0, rect.top() - st::gifsPadding.top()));
+		} else if (rect.bottom() > visibleBottom) {
+			scrollTo(std::max(
+				0,
+				rect.bottom()
+					- (visibleBottom - visibleTop)
+					+ st::gifsPadding.bottom()));
+		}
+	}
+	update();
+	notifyAccessibilityFocus(
+		(_accessibilityGeneration << 32) | quint64(index + 1));
+}
+
+// Mirror mouse release: SendClickHandler results go through the inline send
+// path, other link handlers use the regular click activation.
+void GifsListWidget::activateAccessibilityIndex(int index) {
+	const auto item = _mosaic.maybeItemAt(index);
+	if (!item) {
+		return;
+	}
+	const auto center = QPoint(item->width() / 2, item->height() / 2);
+	const auto link = item->getState(center, {}).link;
+	if (!link) {
+		return;
+	}
+	if (dynamic_cast<InlineBots::Layout::SendClickHandler*>(link.get())) {
+		selectInlineResult(index, {});
+	} else {
+		ActivateClickHandler(window(), link, {
+			Qt::LeftButton,
+			QVariant::fromValue(ClickHandlerContext{ .show = _show }),
+		});
+	}
+}
+
+void GifsListWidget::a11yDoAction(quint64 id, const QString &action) {
+	const auto index = a11yIndexOfChild(id);
+	if (index < 0) {
+		return;
+	}
+	if (action == QAccessibleActionInterface::setFocusAction()) {
+		selectAccessibilityIndex(index);
+	} else if (action == QAccessibleActionInterface::pressAction()) {
+		selectAccessibilityIndex(index);
+		activateAccessibilityIndex(index);
+	}
+}
+
+quint64 GifsListWidget::a11yFocusedChild() const {
+	if (!hasFocus()) {
+		return 0;
+	}
+	const auto count = accessibilityItemCount();
+	if (_selected < 0 || _selected >= count) {
+		return 0;
+	}
+	return (_accessibilityGeneration << 32) | quint64(_selected + 1);
+}
+
+int GifsListWidget::accessibilityItemInDirection(
+		int index,
+		bool up) const {
+	const auto currentRect = _mosaic.findRect(index);
+	if (currentRect.isEmpty()) {
+		return index;
+	}
+	const auto currentCenter = currentRect.center();
+	auto best = index;
+	auto found = false;
+	auto bestScore = 0;
+	const auto count = accessibilityItemCount();
+	for (auto i = 0; i != count; ++i) {
+		if (i == index) {
+			continue;
+		}
+		const auto rect = _mosaic.findRect(i);
+		if (rect.isEmpty()) {
+			continue;
+		}
+		const auto center = rect.center();
+		if (up ? (center.y() >= currentCenter.y())
+			: (center.y() <= currentCenter.y())) {
+			continue;
+		}
+		const auto dy = std::abs(center.y() - currentCenter.y());
+		const auto dx = std::abs(center.x() - currentCenter.x());
+		const auto score = dy * 4 + dx;
+		if (!found || score < bestScore) {
+			found = true;
+			best = i;
+			bestScore = score;
+		}
+	}
+	return best;
+}
+
+void GifsListWidget::keyPressEvent(QKeyEvent *e) {
+	const auto count = accessibilityItemCount();
+	if (!count) {
+		Inner::keyPressEvent(e);
+		return;
+	}
+	auto target = (_selected >= 0 && _selected < count) ? _selected : 0;
+	const auto rtl = (layoutDirection() == Qt::RightToLeft);
+	switch (e->key()) {
+	case Qt::Key_Left:
+		target = std::clamp(target + (rtl ? 1 : -1), 0, count - 1);
+		break;
+	case Qt::Key_Right:
+		target = std::clamp(target + (rtl ? -1 : 1), 0, count - 1);
+		break;
+	case Qt::Key_Up:
+		target = accessibilityItemInDirection(target, true);
+		break;
+	case Qt::Key_Down:
+		target = accessibilityItemInDirection(target, false);
+		break;
+	case Qt::Key_Home:
+		target = 0;
+		break;
+	case Qt::Key_End:
+		target = count - 1;
+		break;
+	case Qt::Key_Return:
+	case Qt::Key_Enter:
+	case Qt::Key_Space:
+		selectAccessibilityIndex(target);
+		activateAccessibilityIndex(target);
+		e->accept();
+		return;
+	default:
+		Inner::keyPressEvent(e);
+		return;
+	}
+	selectAccessibilityIndex(target);
+	e->accept();
+}
+
+void GifsListWidget::focusInEvent(QFocusEvent *e) {
+	Inner::focusInEvent(e);
+	const auto count = accessibilityItemCount();
+	if (_selected < 0 && count > 0) {
+		selectAccessibilityIndex(0);
+		return;
+	}
+	update();
+	notifyAccessibilityFocus(
+		(_selected >= 0 && _selected < count)
+			? ((_accessibilityGeneration << 32) | quint64(_selected + 1))
+			: 0);
+}
+
+void GifsListWidget::focusOutEvent(QFocusEvent *e) {
+	Inner::focusOutEvent(e);
+	Ui::Accessibility::FocusChanged(this);
+	update();
 }
 
 void GifsListWidget::paintEvent(QPaintEvent *e) {
@@ -664,6 +957,8 @@ void GifsListWidget::refreshSavedGifs() {
 
 		resizeToWidth(width());
 		repaintItems();
+		++_accessibilityGeneration;
+		Ui::Accessibility::StructureChanged(this);
 	}
 
 	if (isVisible()) {
@@ -680,6 +975,8 @@ void GifsListWidget::clearInlineRows(bool resultsDeleted) {
 		clearSelection();
 	}
 	_mosaic.clearRows(resultsDeleted);
+	++_accessibilityGeneration;
+	Ui::Accessibility::StructureChanged(this);
 }
 
 GifsListWidget::LayoutItem *GifsListWidget::layoutPrepareSavedGif(
@@ -796,6 +1093,8 @@ int GifsListWidget::refreshInlineRows(const InlineCacheEntry *entry, bool result
 
 	_lastMousePos = QCursor::pos();
 	updateSelected();
+	++_accessibilityGeneration;
+	Ui::Accessibility::StructureChanged(this);
 
 	return added;
 }

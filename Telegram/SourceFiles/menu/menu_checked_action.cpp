@@ -153,6 +153,13 @@ public:
 		const style::icon *icon,
 		bool checked);
 
+	Ui::AccessibilityState accessibilityState() const override {
+		return {
+			.checkable = true,
+			.checked = _checked,
+		};
+	}
+
 private:
 	void paintEvent(QPaintEvent *e) override;
 
