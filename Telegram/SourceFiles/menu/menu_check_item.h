@@ -24,6 +24,7 @@ public:
 	void setChangeAllowed(Fn<bool(bool checked)> allowed);
 
 	not_null<Ui::CheckView*> checkView() const;
+	Ui::AccessibilityState accessibilityState() const override;
 
 protected:
 	void paintEvent(QPaintEvent *e) override;

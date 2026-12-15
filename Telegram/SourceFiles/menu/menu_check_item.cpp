@@ -24,6 +24,7 @@ void ItemWithCheck::init(bool checked) {
 	_checkView->checkedChanges(
 	) | rpl::on_next([=](bool checked) {
 		setIcon(checked ? &st::mediaPlayerMenuCheck : nullptr);
+		accessibilityStateChanged({ .checked = checked });
 	}, lifetime());
 
 	_checkView->setChecked(checked, anim::type::normal);
@@ -71,6 +72,13 @@ void ItemWithCheck::paintEvent(QPaintEvent *e) {
 
 not_null<Ui::CheckView*> ItemWithCheck::checkView() const {
 	return _checkView.get();
+}
+
+Ui::AccessibilityState ItemWithCheck::accessibilityState() const {
+	return {
+		.checkable = true,
+		.checked = _checkView && _checkView->checked(),
+	};
 }
 
 } // namespace Menu

@@ -31,6 +31,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/options.h"
 #include "base/unixtime.h"
 #include "base/unique_qptr.h"
+#include "base/event_filter.h"
 #include "base/qt/qt_key_modifiers.h"
 #include "boxes/delete_messages_box.h"
 #include "boxes/max_invite_box.h"
@@ -142,6 +143,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_widgets.h"
 
 #include <QAction>
+#include <QtGui/QContextMenuEvent>
 #include <QtWidgets/QApplication>
 
 // AyuGram includes
@@ -3968,7 +3970,9 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 			: SendMenu::Type::Scheduled;
 	};
 
-	const auto showMenu = [=](not_null<Ui::RpWidget*> parent) {
+	const auto showMenu = [=](
+			not_null<Ui::RpWidget*> parent,
+			QPoint position) {
 		if (state->menu) {
 			state->menu = nullptr;
 			return;
@@ -4020,9 +4024,11 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 				if (const auto onstack = state->submit) {
 					onstack(options);
 				}
-			})));
+			})),
+			nullptr,
+			position);
 		if (showForwardOptions || !state->menu->empty()) {
-			state->menu->popup(QCursor::pos());
+			state->menu->popup(position);
 		}
 	};
 
@@ -4097,9 +4103,24 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 			send->clicks(
 			) | rpl::on_next([=](Qt::MouseButton button) {
 				if (button == Qt::RightButton) {
-					showMenu(send);
+					showMenu(send, QCursor::pos());
 				}
 			}, send->lifetime());
+			base::install_event_filter(send, [=](not_null<QEvent*> e) {
+				if (e->type() == QEvent::ContextMenu) {
+					const auto event = static_cast<QContextMenuEvent*>(
+						e.get());
+					if (event->reason() == QContextMenuEvent::Keyboard) {
+						showMenu(
+							send,
+							send->mapToGlobal(QPoint(
+								send->width(),
+								send->height())));
+						return base::EventFilterResult::Cancel;
+					}
+				}
+				return base::EventFilterResult::Continue;
+			});
 			send->setText(PaidSendButtonText(
 				state->starsToSend.value(),
 				tr::lng_send_button()));
