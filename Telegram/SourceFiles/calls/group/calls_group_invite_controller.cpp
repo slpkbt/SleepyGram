@@ -145,6 +145,10 @@ protected:
 	std::unique_ptr<PeerListRow> createRow(
 		not_null<UserData*> user) override;
 
+	[[nodiscard]] bool rowCheckable(
+		not_null<PeerListRow*>) const override {
+		return true;
+	}
 	void rowClicked(not_null<PeerListRow*> row) override;
 	void rowElementClicked(not_null<PeerListRow*> row, int element) override;
 	bool handleDeselectForeignRow(PeerListRowId itemId) override;
@@ -351,6 +355,10 @@ void ConfInviteRow::elementsPaint(
 			delegate()->peerListRefreshRows();
 		}
 		void loadMoreRows() override {
+		}
+		[[nodiscard]] bool rowCheckable(
+			not_null<PeerListRow*>) const override {
+			return true;
 		}
 		void rowClicked(not_null<PeerListRow*> row) override {
 			toggleRowSelected(row, _lastSelectWithVideo());

@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_media_preview.h"
 #include "api/api_peer_photo.h"
 #include "apiwrap.h"
+#include "base/call_delayed.h"
 #include "base/unixtime.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/tabbed_search.h"
@@ -522,6 +523,7 @@ EmojiListWidget::EmojiListWidget(
 , _showPickerTimer([=] { showPicker(); })
 , _previewTimer([=] { showPreview(); }) {
 	setMouseTracking(true);
+	setFocusPolicy(Qt::StrongFocus);
 	if (st().bg->c.alpha() > 0) {
 		setAttribute(Qt::WA_OpaquePaintEvent);
 	}
@@ -1170,6 +1172,7 @@ void EmojiListWidget::showSearchResults() {
 	_recentShownCount = _searchResults.size();
 	update();
 	updateSelected();
+	Ui::Accessibility::StructureChanged(this);
 }
 
 void EmojiListWidget::fillCloudSearchResults() {
@@ -2905,6 +2908,494 @@ FileChosen EmojiListWidget::lookupChosen(
 	};
 }
 
+namespace {
+
+// Painted-cell ids pack kind/section/cell into one stable integer. Decoding
+// them is O(1); only section headers are walked to resolve a flat position.
+constexpr auto kAccessibleKindShift = 56;
+constexpr auto kAccessibleSectionShift = 32;
+constexpr auto kAccessibleSectionMask = quint64(0xFFFFFF);
+constexpr auto kAccessibleIndexMask = quint64(0xFFFFFFFF);
+
+} // namespace
+
+// Expose the same flat model keyboard navigation uses: cells in paint order,
+// the collapsed "+N" cell as a button, and one optional action button per section.
+QAccessible::Role EmojiListWidget::a11yRole() const {
+	return QAccessible::List;
+}
+
+QString EmojiListWidget::a11yName() const {
+	const auto reactions = (_mode == Mode::FullReactions)
+		|| (_mode == Mode::RecentReactions)
+		|| (_mode == Mode::MessageEffects);
+	return reactions
+		? tr::lng_manage_peer_reactions(tr::now)
+		: tr::lng_switch_emoji(tr::now);
+}
+
+QAccessible::State EmojiListWidget::a11yState() const {
+	auto state = QAccessible::State();
+	state.focusable = true;
+	state.focused = hasFocus();
+	return state;
+}
+
+bool EmojiListWidget::accessibilityEntryAt(
+		int flatIndex,
+		AccessibleEntry &result) const {
+	if (flatIndex < 0 || _columnCount <= 0) {
+		return false;
+	}
+	auto at = 0;
+	auto found = false;
+	enumerateSections([&](const SectionInfo &info) {
+		auto cells = info.count;
+		if (info.collapsed) {
+			cells = std::min(cells, _columnCount * kCollapsedRows);
+		}
+		if (flatIndex < at + cells) {
+			const auto offset = flatIndex - at;
+			result.section = info.section;
+			result.index = offset;
+			result.kind = (info.collapsed
+				&& offset + 1 == _columnCount * kCollapsedRows)
+				? AccessibleKind::More
+				: AccessibleKind::Emoji;
+			found = true;
+			return false;
+		}
+		at += cells;
+		if (hasButton(info.section)) {
+			if (flatIndex == at) {
+				result.kind = AccessibleKind::Button;
+				result.section = info.section;
+				result.index = 0;
+				found = true;
+				return false;
+			}
+			++at;
+		}
+		return true;
+	});
+	return found;
+}
+
+quint64 EmojiListWidget::accessibilityId(
+		const AccessibleEntry &entry) const {
+	return (quint64(quint8(entry.kind)) << kAccessibleKindShift)
+		| (quint64(quint32(entry.section)) << kAccessibleSectionShift)
+		| quint64(quint32(entry.index));
+}
+
+bool EmojiListWidget::accessibilityEntryById(
+		quint64 id,
+		AccessibleEntry &result) const {
+	const auto kind = quint8(id >> kAccessibleKindShift);
+	const auto section = int((id >> kAccessibleSectionShift)
+		& kAccessibleSectionMask);
+	const auto index = int(id & kAccessibleIndexMask);
+	if (section < 0 || section >= sectionsCount() || _columnCount <= 0) {
+		return false;
+	}
+	const auto info = sectionInfo(section);
+	if (kind == quint8(AccessibleKind::Button)) {
+		if (index || !hasButton(section)) {
+			return false;
+		}
+		result = { AccessibleKind::Button, section, 0 };
+		return true;
+	}
+	auto cells = info.count;
+	if (info.collapsed) {
+		cells = std::min(cells, _columnCount * kCollapsedRows);
+	}
+	if (index < 0 || index >= cells) {
+		return false;
+	}
+	const auto more = info.collapsed
+		&& index + 1 == _columnCount * kCollapsedRows;
+	if (kind == quint8(AccessibleKind::More)) {
+		if (!more) {
+			return false;
+		}
+		result = { AccessibleKind::More, section, index };
+		return true;
+	}
+	if (kind != quint8(AccessibleKind::Emoji) || more) {
+		return false;
+	}
+	result = { AccessibleKind::Emoji, section, index };
+	return true;
+}
+
+int EmojiListWidget::a11yChildCount() const {
+	if (_columnCount <= 0) {
+		return 0;
+	}
+	auto result = 0;
+	enumerateSections([&](const SectionInfo &info) {
+		auto cells = info.count;
+		if (info.collapsed) {
+			cells = std::min(cells, _columnCount * kCollapsedRows);
+		}
+		result += cells + (hasButton(info.section) ? 1 : 0);
+		return true;
+	});
+	return result;
+}
+
+int EmojiListWidget::a11yIndexOfChild(quint64 id) const {
+	AccessibleEntry entry;
+	if (!accessibilityEntryById(id, entry)) {
+		return -1;
+	}
+	auto at = 0;
+	enumerateSections([&](const SectionInfo &info) {
+		if (info.section < entry.section) {
+			auto cells = info.count;
+			if (info.collapsed) {
+				cells = std::min(cells, _columnCount * kCollapsedRows);
+			}
+			at += cells + (hasButton(info.section) ? 1 : 0);
+			return true;
+		}
+		if (info.section > entry.section) {
+			return false;
+		}
+		if (entry.kind == AccessibleKind::Button) {
+			auto cells = info.count;
+			if (info.collapsed) {
+				cells = std::min(cells, _columnCount * kCollapsedRows);
+			}
+			at += cells;
+		} else {
+			at += entry.index;
+		}
+		return false;
+	});
+	return at;
+}
+
+QRect EmojiListWidget::accessibilityRect(
+		const AccessibleEntry &entry) const {
+	return (entry.kind == AccessibleKind::Button)
+		? buttonRect(entry.section)
+		: emojiRect(entry.section, entry.index);
+}
+
+QString EmojiListWidget::accessibilityEntryDescription(
+		const AccessibleEntry &entry) const {
+	const auto section = entry.section;
+	if (_searchMode) {
+		return (section > 0 && section <= int(_searchSets.size()))
+			? searchSetBySection(section).title
+			: tr::lng_recent_stickers(tr::now);
+	}
+	if (section == int(Section::Recent)) {
+		return tr::lng_recent_stickers(tr::now);
+	} else if (section > 0 && section < _staticCount) {
+		return EmojiCategoryTitle(section)(tr::now);
+	} else if (section >= _staticCount
+		&& (section - _staticCount) < int(_custom.size())) {
+		return _custom[section - _staticCount].title;
+	}
+	return tr::lng_switch_emoji(tr::now);
+}
+
+QString EmojiListWidget::accessibilityEntryName(
+		const AccessibleEntry &entry) const {
+	if (entry.kind == AccessibleKind::More) {
+		return tr::lng_stories_show_more(tr::now);
+	} else if (entry.kind == AccessibleKind::Button) {
+		if (hasColorButton(entry.section)) {
+			return tr::lng_emoji_color_all(tr::now);
+		}
+		const auto text = rightButton(entry.section).text;
+		return text.isEmpty()
+			? tr::lng_stories_show_more(tr::now)
+			: text;
+	}
+	const auto info = sectionInfo(entry.section);
+	const auto position = Ui::Accessibility::Position(
+		entry.index + 1,
+		info.count);
+	const auto over = OverEmoji{ entry.section, entry.index };
+	if (const auto emoji = lookupOverEmoji(&over)) {
+		return u"%1, %2"_q.arg(emoji->text(), position);
+	}
+	if (const auto custom = lookupCustomEmoji(&over)) {
+		const auto document = custom.document;
+		const auto sticker = document ? document->sticker() : nullptr;
+		const auto alt = sticker ? sticker->alt : QString();
+		if (!alt.isEmpty()) {
+			return u"%1, %2"_q.arg(alt, position);
+		}
+		return u"%1, %2"_q.arg(
+			tr::lng_switch_emoji(tr::now),
+			position);
+	}
+	return Ui::Accessibility::Position(entry.index + 1, info.count);
+}
+
+Ui::Accessibility::Child EmojiListWidget::a11yChild(
+		int index) const {
+	AccessibleEntry entry;
+	if (!accessibilityEntryAt(index, entry)) {
+		return {};
+	}
+	auto result = Ui::Accessibility::Child();
+	result.id = accessibilityId(entry);
+	result.role = QAccessible::Button;
+	result.name = accessibilityEntryName(entry);
+	result.description = accessibilityEntryDescription(entry);
+	result.rect = accessibilityRect(entry);
+	result.actions = {
+		QAccessibleActionInterface::pressAction(),
+		QAccessibleActionInterface::setFocusAction(),
+	};
+	result.state.focusable = true;
+	result.state.disabled = false;
+	result.state.expandable = (entry.kind == AccessibleKind::More);
+	result.state.expanded = false;
+	const auto selected = (entry.kind == AccessibleKind::Button)
+		? (_selected == OverState(OverButton{ entry.section }))
+		: (_selected == OverState(OverEmoji{ entry.section, entry.index }));
+	result.state.selected = selected && hasFocus();
+	result.state.focused = selected && hasFocus();
+	return result;
+}
+
+int EmojiListWidget::accessibilitySelectedIndex() const {
+	if (const auto over = std::get_if<OverEmoji>(&_selected)) {
+		if (over->section < 0 || over->section >= sectionsCount()
+			|| _columnCount <= 0) {
+			return -1;
+		}
+		const auto info = sectionInfo(over->section);
+		const auto more = info.collapsed
+			&& over->index + 1 == _columnCount * kCollapsedRows;
+		const auto entry = AccessibleEntry{
+			more ? AccessibleKind::More : AccessibleKind::Emoji,
+			over->section,
+			over->index,
+		};
+		const auto id = accessibilityId(entry);
+		AccessibleEntry verified;
+		return accessibilityEntryById(id, verified)
+			? a11yIndexOfChild(id)
+			: -1;
+	} else if (const auto button = std::get_if<OverButton>(&_selected)) {
+		const auto entry = AccessibleEntry{
+			AccessibleKind::Button,
+			button->section,
+			0,
+		};
+		const auto id = accessibilityId(entry);
+		AccessibleEntry verified;
+		return accessibilityEntryById(id, verified)
+			? a11yIndexOfChild(id)
+			: -1;
+	}
+	return -1;
+}
+
+QStringList EmojiListWidget::a11yActions(quint64 id) const {
+	return {};
+}
+
+void EmojiListWidget::notifyAccessibilityFocus(quint64 id) {
+	Ui::Accessibility::FocusChanged(this, id);
+	Ui::Accessibility::StateChanged(this, id);
+}
+
+// Mouse hover, keyboard navigation and accessible focus share _selected, so
+// the highlight and activation target can never diverge.
+void EmojiListWidget::selectAccessibilityIndex(int flatIndex) {
+	AccessibleEntry entry;
+	if (!accessibilityEntryAt(flatIndex, entry)) {
+		return;
+	}
+	const auto selected = (entry.kind == AccessibleKind::Button)
+		? OverState(OverButton{ entry.section })
+		: OverState(OverEmoji{ entry.section, entry.index });
+	setPressed(v::null);
+	const auto changed = !(_selected == selected);
+	if (changed) {
+		setSelected(selected);
+		update();
+	}
+	const auto rect = accessibilityRect(entry);
+	const auto visibleTop = getVisibleTop();
+	const auto visibleBottom = getVisibleBottom();
+	if (visibleTop || visibleBottom) {
+		if (rect.top() < visibleTop) {
+			scrollTo(std::max(0, rect.top() - st().header - 20));
+		} else if (rect.bottom() > visibleBottom && visibleBottom > visibleTop) {
+			scrollTo(std::max(0, rect.bottom() - (visibleBottom - visibleTop)));
+		}
+	}
+	if (!hasFocus()) {
+		setFocus(Qt::OtherFocusReason);
+	}
+	notifyAccessibilityFocus(accessibilityId(entry));
+}
+
+void EmojiListWidget::activateAccessibilityEntry(
+		const AccessibleEntry &entry) {
+	if (entry.kind == AccessibleKind::Button) {
+		activateButton(entry.section);
+		return;
+	}
+	const auto over = OverEmoji{ entry.section, entry.index };
+	if (entry.kind == AccessibleKind::More) {
+		if (_searchMode && entry.section > 0) {
+			searchSetBySection(entry.section).expanded = true;
+		} else if (entry.section >= _staticCount
+			&& entry.section - _staticCount < int(_custom.size())) {
+			_custom[entry.section - _staticCount].expanded = true;
+		}
+		resizeToWidth(width());
+		update();
+		Ui::Accessibility::StructureChanged(this);
+		return;
+	}
+	if (const auto emoji = lookupOverEmoji(&over)) {
+		selectEmoji(lookupChosen(emoji, &over));
+	} else if (const auto custom = lookupCustomEmoji(&over)) {
+		selectCustom(lookupChosen(custom, &over));
+	}
+}
+
+void EmojiListWidget::a11yDoAction(
+		quint64 id,
+		const QString &action) {
+	AccessibleEntry entry;
+	if (!accessibilityEntryById(id, entry)) {
+		return;
+	}
+	if (action == QAccessibleActionInterface::setFocusAction()) {
+		const auto index = a11yIndexOfChild(id);
+		if (index >= 0) {
+			selectAccessibilityIndex(index);
+		}
+	} else if (action == QAccessibleActionInterface::pressAction()) {
+		const auto index = a11yIndexOfChild(id);
+		if (index >= 0) {
+			selectAccessibilityIndex(index);
+		}
+		activateAccessibilityEntry(entry);
+	}
+}
+
+quint64 EmojiListWidget::a11yFocusedChild() const {
+	if (!hasFocus()) {
+		return 0;
+	}
+	const auto index = accessibilitySelectedIndex();
+	if (index < 0) {
+		return 0;
+	}
+	AccessibleEntry entry;
+	if (!accessibilityEntryAt(index, entry)) {
+		return 0;
+	}
+	return accessibilityId(entry);
+}
+
+// Grid navigation lives on the painted widget itself; section buttons and the
+// "+N" cell are part of the flat accessible order so keyboard reaches them too.
+void EmojiListWidget::keyPressEvent(QKeyEvent *e) {
+	const auto count = a11yChildCount();
+	if (!count) {
+		Inner::keyPressEvent(e);
+		return;
+	}
+	const auto key = e->key();
+	auto target = accessibilitySelectedIndex();
+	if (target < 0) {
+		target = 0;
+	}
+	const auto move = [&](int delta) {
+		target = std::clamp(target + delta, 0, count - 1);
+	};
+	switch (key) {
+	case Qt::Key_Left:
+		move(rtl() ? 1 : -1);
+		break;
+	case Qt::Key_Right:
+		move(rtl() ? -1 : 1);
+		break;
+	case Qt::Key_Up:
+		move(-std::max(1, _columnCount));
+		break;
+	case Qt::Key_Down:
+		move(std::max(1, _columnCount));
+		break;
+	case Qt::Key_PageUp:
+		move(-std::max(1, _columnCount) * 4);
+		break;
+	case Qt::Key_PageDown:
+		move(std::max(1, _columnCount) * 4);
+		break;
+	case Qt::Key_Home:
+		target = 0;
+		break;
+	case Qt::Key_End:
+		target = count - 1;
+		break;
+	case Qt::Key_Return:
+	case Qt::Key_Enter:
+	case Qt::Key_Space: {
+		const auto index = accessibilitySelectedIndex();
+		const auto current = (index >= 0) ? index : 0;
+		AccessibleEntry entry;
+		if (accessibilityEntryAt(current, entry)) {
+			selectAccessibilityIndex(current);
+			activateAccessibilityEntry(entry);
+		}
+		e->accept();
+		return;
+	}
+	default:
+		Inner::keyPressEvent(e);
+		return;
+	}
+	selectAccessibilityIndex(target);
+	e->accept();
+}
+
+void EmojiListWidget::focusInEvent(QFocusEvent *e) {
+	Inner::focusInEvent(e);
+	if (accessibilitySelectedIndex() < 0 && a11yChildCount() > 0) {
+		selectAccessibilityIndex(0);
+	}
+	base::call_delayed(0, this, [=] {
+		if (!hasFocus()) {
+			return;
+		}
+		AccessibleEntry entry;
+		const auto index = accessibilitySelectedIndex();
+		if (index >= 0 && accessibilityEntryAt(index, entry)) {
+			Ui::Accessibility::FocusChanged(this, accessibilityId(entry));
+		} else {
+			Ui::Accessibility::FocusChanged(this);
+		}
+	});
+}
+
+void EmojiListWidget::focusOutEvent(QFocusEvent *e) {
+	Inner::focusOutEvent(e);
+	Ui::Accessibility::FocusChanged(this);
+	if (const auto index = accessibilitySelectedIndex(); index >= 0) {
+		AccessibleEntry entry;
+		if (accessibilityEntryAt(index, entry)) {
+			Ui::Accessibility::StateChanged(this, accessibilityId(entry));
+		}
+	}
+	update();
+}
+
 void EmojiListWidget::mousePressEvent(QMouseEvent *e) {
 	_lastMousePos = e->globalPos();
 	updateSelected();
@@ -3013,43 +3504,49 @@ void EmojiListWidget::mouseReleaseEvent(QMouseEvent *e) {
 		if (setId) {
 			displaySet(setId);
 		}
-	} else if (auto button = std::get_if<OverButton>(&pressed)) {
+	} else if (const auto button = std::get_if<OverButton>(&pressed)) {
 		Assert(hasButton(button->section));
-		const auto id = hasColorButton(button->section)
-			? 0
-			: (_searchMode && button->section > 0)
-			? searchSetBySection(button->section).id
-			: _custom[button->section - _staticCount].id;
-		if (hasColorButton(button->section)) {
-			_pickerSelected = pressed;
-			showPicker();
-		} else if (hasRemoveButton(button->section)) {
-			removeSet(id);
-		} else if (hasAddButton(button->section)) {
-			_localSetsManager->install(id);
-		} else if (const auto resolved = _show->resolveWindow()) {
-			_jumpedToPremium.fire({});
-			switch (_mode) {
-			case Mode::Full:
-			case Mode::UserpicBuilder:
-			case Mode::CustomOnly:
-				Settings::ShowPremium(resolved, u"animated_emoji"_q);
-				break;
-			case Mode::FullReactions:
-			case Mode::RecentReactions:
-				Settings::ShowPremium(resolved, u"infinite_reactions"_q);
-				break;
-			case Mode::EmojiStatus:
-			case Mode::ChannelStatus:
-				Settings::ShowPremium(resolved, u"emoji_status"_q);
-				break;
-			case Mode::TopicIcon:
-				Settings::ShowPremium(resolved, u"forum_topic_icon"_q);
-				break;
-			case Mode::BackgroundEmoji:
-				Settings::ShowPremium(resolved, u"name_color"_q);
-				break;
-			}
+		activateButton(button->section);
+	}
+}
+
+void EmojiListWidget::activateButton(int section) {
+	if (hasColorButton(section)) {
+		_pickerSelected = OverButton{ section };
+		showPicker();
+		return;
+	}
+	const auto id = (_searchMode && section > 0)
+		? searchSetBySection(section).id
+		: (section >= _staticCount)
+		? _custom[section - _staticCount].id
+		: uint64(0);
+	if (hasRemoveButton(section)) {
+		removeSet(id);
+	} else if (hasAddButton(section)) {
+		_localSetsManager->install(id);
+	} else if (const auto resolved = _show->resolveWindow()) {
+		_jumpedToPremium.fire({});
+		switch (_mode) {
+		case Mode::Full:
+		case Mode::UserpicBuilder:
+		case Mode::CustomOnly:
+			Settings::ShowPremium(resolved, u"animated_emoji"_q);
+			break;
+		case Mode::FullReactions:
+		case Mode::RecentReactions:
+			Settings::ShowPremium(resolved, u"infinite_reactions"_q);
+			break;
+		case Mode::EmojiStatus:
+		case Mode::ChannelStatus:
+			Settings::ShowPremium(resolved, u"emoji_status"_q);
+			break;
+		case Mode::TopicIcon:
+			Settings::ShowPremium(resolved, u"forum_topic_icon"_q);
+			break;
+		case Mode::BackgroundEmoji:
+			Settings::ShowPremium(resolved, u"name_color"_q);
+			break;
 		}
 	}
 }
@@ -3549,6 +4046,7 @@ void EmojiListWidget::refreshRecent() {
 	fillRecent();
 	resizeToWidth(width());
 	update();
+	Ui::Accessibility::StructureChanged(this);
 }
 
 void EmojiListWidget::refreshCustom() {
@@ -3710,6 +4208,7 @@ void EmojiListWidget::refreshCustom() {
 	if (found && newSectionTop != wasSectionTop) {
 		scrollTo(newSectionTop + (wasTop - wasSectionTop));
 	}
+	Ui::Accessibility::StructureChanged(this);
 }
 
 Fn<void()> EmojiListWidget::repaintCallback(

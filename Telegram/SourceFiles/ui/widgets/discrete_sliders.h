@@ -12,6 +12,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/effects/animations.h"
 #include "ui/text/text.h"
 
+// AyuGram includes
+#include "ui/accessibility/accessibility.h"
+
+
 namespace style {
 struct TextStyle;
 struct SettingsSlider;
@@ -25,7 +29,9 @@ namespace Ui {
 
 class RippleAnimation;
 
-class DiscreteSlider : public RpWidget {
+class DiscreteSlider
+	: public RpWidget
+	, public Accessibility::Provider {
 public:
 	DiscreteSlider(QWidget *parent, bool snapToLabel);
 	~DiscreteSlider();
@@ -54,8 +60,24 @@ public:
 	[[nodiscard]] int sectionsCount() const;
 	[[nodiscard]] int lookupSectionLeft(int index) const;
 
+	QAccessible::Role a11yRole() const override;
+	QString a11yName() const override;
+	QAccessible::State a11yState() const override;
+	int a11yChildCount() const override;
+	Accessibility::Child a11yChild(int index) const override;
+	int a11yIndexOfChild(quint64 id) const override;
+	QStringList a11yActions(quint64 id) const override;
+	void a11yDoAction(quint64 id, const QString &action) override;
+	quint64 a11yFocusedChild() const override;
+	bool a11ySelectionList() const override;
+	std::vector<quint64> a11ySelectedChildren() const override;
+	bool a11ySelectChild(quint64 id, bool selected) override;
+
 protected:
 	void timerEvent(QTimerEvent *e) override;
+	void keyPressEvent(QKeyEvent *e) override;
+	void focusInEvent(QFocusEvent *e) override;
+	void focusOutEvent(QFocusEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
 	void mouseMoveEvent(QMouseEvent *e) override;
 	void mouseReleaseEvent(QMouseEvent *e) override;

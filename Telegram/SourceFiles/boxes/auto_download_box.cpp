@@ -84,6 +84,10 @@ public:
 		base::flat_set<PeerId> selected);
 
 	Main::Session &session() const override;
+	[[nodiscard]] bool rowCheckable(
+		not_null<PeerListRow*>) const override {
+		return true;
+	}
 	void rowClicked(not_null<PeerListRow*> row) override;
 
 protected:

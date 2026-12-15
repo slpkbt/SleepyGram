@@ -75,6 +75,11 @@ public:
 
 	[[nodiscard]] bool empty() const;
 	[[nodiscard]] int count() const;
+	[[nodiscard]] bool isAddedButton(int index) const;
+	[[nodiscard]] Data::ReactionId reactionIdAt(int index) const;
+	[[nodiscard]] int selectedIndex() const {
+		return _selectedIcon;
+	}
 	void setSelected(int index) const;
 	[[nodiscard]] std::variant<AddedButton, ReactionId> selected() const;
 	[[nodiscard]] int computeOverSize() const;

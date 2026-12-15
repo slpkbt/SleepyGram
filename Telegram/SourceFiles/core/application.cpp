@@ -128,6 +128,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <ksandbox.h>
 
 // AyuGram includes
+#include "ui/accessibility/accessibility.h"
 #include "ayu/ayu_infra.h"
 #include "ayu/ayu_settings.h"
 #include "ayu/features/profile_sets/profile_migration.h"
@@ -655,6 +656,7 @@ void Application::runDesktop(
 	AyuInfra::init();
 	style::StartManager(cScale());
 	Ui::Accessible::Init();
+	Ui::Accessibility::Init();
 	Ui::InitTextOptions();
 	Ui::StartCachedCorners();
 	Ui::Emoji::Init();

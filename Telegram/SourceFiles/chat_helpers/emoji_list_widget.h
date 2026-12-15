@@ -16,6 +16,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <map>
 
+// AyuGram includes
+#include "ui/accessibility/accessibility.h"
+
+
 class StickerPremiumMark;
 
 namespace style {
@@ -110,6 +114,7 @@ struct EmojiListDescriptor {
 
 class EmojiListWidget final
 	: public TabbedSelector::Inner
+	, public Ui::Accessibility::Provider
 	, public Ui::AbstractTooltipShower {
 public:
 	using Mode = EmojiListMode;
@@ -175,11 +180,24 @@ public:
 	[[nodiscard]] rpl::producer<std::vector<QString>> searchQueries() const;
 	[[nodiscard]] rpl::producer<int> recentShownCount() const;
 
+	QAccessible::Role a11yRole() const override;
+	QString a11yName() const override;
+	QAccessible::State a11yState() const override;
+	int a11yChildCount() const override;
+	Ui::Accessibility::Child a11yChild(int index) const override;
+	int a11yIndexOfChild(quint64 id) const override;
+	QStringList a11yActions(quint64 id) const override;
+	void a11yDoAction(quint64 id, const QString &action) override;
+	quint64 a11yFocusedChild() const override;
+
 protected:
 	void visibleTopBottomUpdated(
 		int visibleTop,
 		int visibleBottom) override;
 
+	void keyPressEvent(QKeyEvent *e) override;
+	void focusInEvent(QFocusEvent *e) override;
+	void focusOutEvent(QFocusEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
 	void mouseReleaseEvent(QMouseEvent *e) override;
 	void mouseMoveEvent(QMouseEvent *e) override;
@@ -473,6 +491,36 @@ private:
 	[[nodiscard]] PowerSaving::Flag powerSavingFlag() const;
 
 	void repaintCustom(uint64 setId);
+
+	enum class AccessibleKind : quint8 {
+		Emoji = 1,
+		More = 2,
+		Button = 3,
+	};
+	struct AccessibleEntry {
+		AccessibleKind kind = AccessibleKind::Emoji;
+		int section = 0;
+		int index = 0;
+	};
+	[[nodiscard]] bool accessibilityEntryAt(
+		int flatIndex,
+		AccessibleEntry &result) const;
+	[[nodiscard]] bool accessibilityEntryById(
+		quint64 id,
+		AccessibleEntry &result) const;
+	[[nodiscard]] quint64 accessibilityId(
+		const AccessibleEntry &entry) const;
+	[[nodiscard]] QRect accessibilityRect(
+		const AccessibleEntry &entry) const;
+	[[nodiscard]] QString accessibilityEntryName(
+		const AccessibleEntry &entry) const;
+	[[nodiscard]] QString accessibilityEntryDescription(
+		const AccessibleEntry &entry) const;
+	[[nodiscard]] int accessibilitySelectedIndex() const;
+	void selectAccessibilityIndex(int index);
+	void activateAccessibilityEntry(const AccessibleEntry &entry);
+	void activateButton(int section);
+	void notifyAccessibilityFocus(quint64 id);
 
 	void fillRecent();
 	void fillRecentFrom(const std::vector<EmojiStatusId> &list);

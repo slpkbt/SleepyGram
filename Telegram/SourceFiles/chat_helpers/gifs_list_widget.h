@@ -14,6 +14,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtCore/QTimer>
 
+// AyuGram includes
+#include "ui/accessibility/accessibility.h"
+
+
 namespace style {
 struct ComposeIcons;
 } // namespace style
@@ -68,7 +72,8 @@ struct GifsListDescriptor {
 
 class GifsListWidget final
 	: public TabbedSelector::Inner
-	, public InlineBots::Layout::Context {
+	, public InlineBots::Layout::Context
+	, public Ui::Accessibility::Provider {
 public:
 	GifsListWidget(
 		QWidget *parent,
@@ -107,6 +112,16 @@ public:
 
 	~GifsListWidget();
 
+	QAccessible::Role a11yRole() const override;
+	QString a11yName() const override;
+	QAccessible::State a11yState() const override;
+	int a11yChildCount() const override;
+	Ui::Accessibility::Child a11yChild(int index) const override;
+	int a11yIndexOfChild(quint64 id) const override;
+	QStringList a11yActions(quint64 id) const override;
+	void a11yDoAction(quint64 id, const QString &action) override;
+	quint64 a11yFocusedChild() const override;
+
 protected:
 	void visibleTopBottomUpdated(
 		int visibleTop,
@@ -119,6 +134,9 @@ protected:
 	void leaveEventHook(QEvent *e) override;
 	void leaveToChildEvent(QEvent *e, QWidget *child) override;
 	void enterFromChildEvent(QEvent *e, QWidget *child) override;
+	void keyPressEvent(QKeyEvent *e) override;
+	void focusInEvent(QFocusEvent *e) override;
+	void focusOutEvent(QFocusEvent *e) override;
 
 	TabbedSelector::InnerFooter *getFooter() const override;
 	void processHideFinished() override;
@@ -134,6 +152,15 @@ private:
 	using InlineResult = InlineBots::Result;
 	using InlineResults = std::vector<std::shared_ptr<InlineResult>>;
 	using LayoutItem = InlineBots::Layout::ItemBase;
+
+	[[nodiscard]] int accessibilityItemCount() const;
+	[[nodiscard]] LayoutItem *accessibilityItemAt(int index) const;
+	[[nodiscard]] int accessibilityItemInDirection(
+		int index,
+		bool up) const;
+	void selectAccessibilityIndex(int index);
+	void activateAccessibilityIndex(int index);
+	void notifyAccessibilityFocus(quint64 id);
 
 	struct InlineCacheEntry {
 		QString nextOffset;
@@ -206,6 +233,7 @@ private:
 
 	int _selected = -1;
 	int _pressed = -1;
+	quint64 _accessibilityGeneration = 1;
 	QPoint _lastMousePos;
 
 	base::Timer _previewTimer;

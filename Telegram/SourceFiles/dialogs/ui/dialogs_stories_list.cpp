@@ -85,6 +85,7 @@ List::List(
 : RpWidget(parent)
 , _st(st) {
 	setCursor(style::cur_default);
+	setFocusPolicy(Qt::StrongFocus);
 
 	std::move(content) | rpl::on_next([=](Content &&content) {
 		showContent(std::move(content));
@@ -104,7 +105,9 @@ void List::showContent(Content &&content) {
 		_content = {};
 		_data = {};
 		_empty = true;
+		_selected = -1;
 		validateTitle();
+		Ui::Accessibility::StructureChanged(this);
 		return;
 	}
 	const auto wasCount = int(_data.items.size());
@@ -146,6 +149,10 @@ void List::showContent(Content &&content) {
 	validateTitle();
 	_tooltipText = computeTooltipText();
 	updateTooltipGeometry();
+	if (_selected >= int(_data.items.size())) {
+		_selected = -1;
+	}
+	Ui::Accessibility::StructureChanged(this);
 }
 
 void List::setShowTitle(bool shown) {
@@ -294,7 +301,7 @@ void List::updateExpanding(int expandingHeight, int expandedHeight) {
 	updateTooltipGeometry();
 }
 
-List::Layout List::computeLayout() {
+List::Layout List::computeLayout() const {
 	return computeLayout(_expandedAnimation.value(_expanded ? 2. : 0.));
 }
 
@@ -859,6 +866,240 @@ void List::wheelEvent(QWheelEvent *e) {
 		update();
 	}
 	e->accept();
+}
+
+namespace {
+
+constexpr auto kAccessibleIdBase = quint64(1);
+
+} // namespace
+
+QAccessible::Role List::a11yRole() const {
+	return QAccessible::List;
+}
+
+QString List::a11yName() const {
+	return tr::lng_sr_chat_column_stories(tr::now);
+}
+
+QAccessible::State List::a11yState() const {
+	auto state = QAccessible::State();
+	state.focusable = true;
+	state.focused = hasFocus();
+	return state;
+}
+
+int List::a11yChildCount() const {
+	return int(_data.items.size());
+}
+
+QRect List::accessibilityItemRect(int index) const {
+	if (index < 0 || index >= int(_data.items.size())) {
+		return {};
+	}
+	auto layout = computeLayout();
+	const auto full = (layout.ratio >= 0.5) || (_state == State::Full);
+	// Reuse the painted cell geometry so AT rects stay aligned with clicks.
+	auto x = 0.;
+	auto single = 0.;
+	if (full) {
+		x = layout.leftFull
+			+ (index - layout.startIndexFull) * layout.singleFull;
+		single = layout.singleFull;
+	} else {
+		x = layout.left
+			+ (index - layout.startIndexSmall) * layout.single;
+		single = layout.single;
+	}
+	return QRect(
+		qRound(x + layout.geometryShift.x()),
+		qRound(layout.geometryShift.y()),
+		std::max(1, qRound(single)),
+		height());
+}
+
+Ui::Accessibility::Child List::a11yChild(int index) const {
+	if (index < 0 || index >= int(_data.items.size())) {
+		return {};
+	}
+	const auto &element = _data.items[index].element;
+	auto name = element.skipSmall
+		? tr::lng_stories_my_name(tr::now)
+		: element.name;
+	if (name.isEmpty()) {
+		name = tr::lng_stories_my_name(tr::now);
+	}
+	const auto unread = int(element.unreadCount);
+	if (unread > 0) {
+		name = u"%1, %2"_q.arg(
+			name,
+			tr::lng_sr_chat_stories_unread(
+				tr::now,
+				lt_count,
+				unread));
+	} else if (element.hasVideoStream) {
+		name = u"%1, %2"_q.arg(
+			name,
+			tr::lng_sr_chat_stories_read(tr::now));
+	}
+	auto result = Ui::Accessibility::Child();
+	result.id = kAccessibleIdBase + quint64(index);
+	result.role = QAccessible::Button;
+	result.name = name;
+	result.description = tr::lng_stories_row_count(
+		tr::now,
+		lt_count,
+		int(element.count));
+	result.rect = accessibilityItemRect(index);
+	result.actions = {
+		QAccessibleActionInterface::pressAction(),
+		QAccessibleActionInterface::setFocusAction(),
+	};
+	result.state.focusable = true;
+	result.state.selectable = true;
+	result.state.selected = (_selected == index);
+	result.state.focused = hasFocus() && (_selected == index);
+	return result;
+}
+
+int List::a11yIndexOfChild(quint64 id) const {
+	if (id < kAccessibleIdBase) {
+		return -1;
+	}
+	const auto index = int(id - kAccessibleIdBase);
+	return (index >= 0 && index < int(_data.items.size())) ? index : -1;
+}
+
+QStringList List::a11yActions(quint64 id) const {
+	return (id && a11yIndexOfChild(id) >= 0)
+		? QStringList{
+			QAccessibleActionInterface::pressAction(),
+			QAccessibleActionInterface::setFocusAction(),
+		}
+		: QStringList();
+}
+
+void List::notifyAccessibilityFocus(quint64 id) {
+	Ui::Accessibility::FocusChanged(this, id);
+	Ui::Accessibility::StateChanged(this, id);
+}
+
+void List::selectAccessibilityIndex(int index) {
+	if (index < 0 || index >= int(_data.items.size())) {
+		return;
+	}
+	const auto changed = (_selected != index);
+	_selected = index;
+	const auto rect = accessibilityItemRect(index);
+	if (!rect.isEmpty()) {
+		if (rect.left() < 0) {
+			_scrollLeft = std::clamp(
+				_scrollLeft + rect.left(),
+				0,
+				_scrollLeftMax);
+			updateSelected();
+		} else if (rect.right() > width()) {
+			_scrollLeft = std::clamp(
+				_scrollLeft + rect.right() - width(),
+				0,
+				_scrollLeftMax);
+			updateSelected();
+		}
+	}
+	if (!hasFocus()) {
+		setFocus(Qt::OtherFocusReason);
+	}
+	update();
+	if (changed || hasFocus()) {
+		notifyAccessibilityFocus(kAccessibleIdBase + quint64(index));
+	}
+}
+
+void List::activateAccessibilityIndex(int index) {
+	if (index < 0 || index >= int(_data.items.size())) {
+		return;
+	}
+	if (!_expanded) {
+		requestExpanded(true);
+		return;
+	}
+	_clicks.fire_copy(_data.items[index].element.id);
+}
+
+void List::a11yDoAction(quint64 id, const QString &action) {
+	const auto index = a11yIndexOfChild(id);
+	if (index < 0) {
+		return;
+	}
+	if (action == QAccessibleActionInterface::setFocusAction()) {
+		selectAccessibilityIndex(index);
+	} else if (action == QAccessibleActionInterface::pressAction()) {
+		selectAccessibilityIndex(index);
+		activateAccessibilityIndex(index);
+	}
+}
+
+quint64 List::a11yFocusedChild() const {
+	if (!hasFocus()) {
+		return 0;
+	}
+	if (_selected < 0 || _selected >= int(_data.items.size())) {
+		return 0;
+	}
+	return kAccessibleIdBase + quint64(_selected);
+}
+
+void List::keyPressEvent(QKeyEvent *e) {
+	const auto count = int(_data.items.size());
+	if (!count) {
+		RpWidget::keyPressEvent(e);
+		return;
+	}
+	auto target = (_selected >= 0 && _selected < count) ? _selected : 0;
+	switch (e->key()) {
+	case Qt::Key_Left:
+		target = std::clamp(target - 1, 0, count - 1);
+		break;
+	case Qt::Key_Right:
+		target = std::clamp(target + 1, 0, count - 1);
+		break;
+	case Qt::Key_Home:
+		target = 0;
+		break;
+	case Qt::Key_End:
+		target = count - 1;
+		break;
+	case Qt::Key_Return:
+	case Qt::Key_Enter:
+	case Qt::Key_Space:
+		selectAccessibilityIndex(target);
+		activateAccessibilityIndex(target);
+		e->accept();
+		return;
+	default:
+		RpWidget::keyPressEvent(e);
+		return;
+	}
+	selectAccessibilityIndex(target);
+	e->accept();
+}
+
+void List::focusInEvent(QFocusEvent *e) {
+	RpWidget::focusInEvent(e);
+	if (_selected < 0 && !_data.items.empty()) {
+		_selected = 0;
+	}
+	update();
+	notifyAccessibilityFocus(
+		_selected >= 0
+			? (kAccessibleIdBase + quint64(_selected))
+			: 0);
+}
+
+void List::focusOutEvent(QFocusEvent *e) {
+	RpWidget::focusOutEvent(e);
+	Ui::Accessibility::FocusChanged(this);
+	update();
 }
 
 void List::mousePressEvent(QMouseEvent *e) {
