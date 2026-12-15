@@ -100,6 +100,10 @@ public:
 
 	Main::Session &session() const override;
 	void prepare() override;
+	[[nodiscard]] bool rowCheckable(
+		not_null<PeerListRow*> row) const override {
+		return canInvite(row->peer());
+	}
 	void rowClicked(not_null<PeerListRow*> row) override;
 
 	[[nodiscard]] bool canInvite() const {

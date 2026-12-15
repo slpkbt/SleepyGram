@@ -663,6 +663,10 @@ void SearchWithGroups::initEdges() {
 }
 
 void SearchWithGroups::initButtons() {
+	_cancel->setAccessibleName(tr::lng_sr_clear_search(tr::now));
+	_back->entity()->setAccessibleName(
+		tr::lng_search_back_to_results(tr::now));
+	_search->entity()->setAccessibleName(tr::lng_dlg_filter(tr::now));
 	_cancel->setClickedCallback([=] {
 		_field->setText(QString());
 	});

@@ -4936,7 +4936,9 @@ void ListWidget::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 
 	using namespace HistoryView::Reactions;
 	const auto desiredPosition = e->globalPos();
-	const auto reactItem = _overElement
+	const auto reactItem = _overItemExact
+		? _overItemExact
+		: _overElement
 		? _overElement->data().get()
 		: nullptr;
 	const auto attached = reactItem

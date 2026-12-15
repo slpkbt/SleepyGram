@@ -89,6 +89,10 @@ public:
 
 	Main::Session &session() const override;
 	void prepare() override;
+	[[nodiscard]] bool rowCheckable(
+		not_null<PeerListRow*>) const override {
+		return true;
+	}
 	void rowClicked(not_null<PeerListRow*> row) override;
 	bool trackSelectedList() override {
 		return false;

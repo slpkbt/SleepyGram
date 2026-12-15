@@ -4,6 +4,16 @@ This guide defines repository-wide instructions for coding agents working with t
 
 Avoid building the project.
 
+Full screen-reader accessibility (NVDA, JAWS, and Windows Narrator) is a core
+goal for SleepyGram. Make new and touched features accessible where feasible;
+automated tests confirm mechanics, while real screen-reader checks are
+recommended later and do not block work. Do not change the visible interface or
+visible behaviour for accessibility; if such a change is needed (even only
+while screen-reader mode is enabled), always ask the user first. Before
+keyboard, screen-reader, or UI Automation work, read
+`.agents/skills/telegram-accessibility/SKILL.md` and the accessibility notes
+under `docs/accessibility-*.md` first.
+
 If you're asked to create a Pull Request, then clearly state in PR description that it was AI generated.
 
 ## Build System Structure

@@ -35,6 +35,10 @@ public:
 
 	void setCheckError(Fn<bool(int)> callback);
 
+	[[nodiscard]] bool rowCheckable(
+		not_null<PeerListRow*>) const override {
+		return true;
+	}
 	void rowClicked(not_null<PeerListRow*> row) override;
 	std::unique_ptr<PeerListRow> createRow(
 		not_null<PeerData*> participant) const override;
@@ -60,6 +64,10 @@ public:
 
 	Main::Session &session() const override;
 	void prepare() override;
+	[[nodiscard]] bool rowCheckable(
+		not_null<PeerListRow*>) const override {
+		return true;
+	}
 	void rowClicked(not_null<PeerListRow*> row) override;
 	void loadMoreRows() override;
 

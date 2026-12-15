@@ -47,6 +47,10 @@ public:
 		Fn<void(std::vector<not_null<PeerData*>>)> callback);
 
 	Main::Session &session() const override;
+	[[nodiscard]] bool rowCheckable(
+		not_null<PeerListRow*>) const override {
+		return _query.maxQuantity > 1;
+	}
 	void rowClicked(not_null<PeerListRow*> row) override;
 
 	[[nodiscard]] rpl::producer<int> selectedCountValue() const;

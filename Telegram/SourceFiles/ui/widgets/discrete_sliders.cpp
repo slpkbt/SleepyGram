@@ -16,6 +16,7 @@ DiscreteSlider::DiscreteSlider(QWidget *parent, bool snapToLabel)
 : RpWidget(parent)
 , _snapToLabel(snapToLabel) {
 	setCursor(style::cur_pointer);
+	setFocusPolicy(Qt::StrongFocus);
 }
 
 DiscreteSlider::~DiscreteSlider() = default;
@@ -24,6 +25,11 @@ void DiscreteSlider::setActiveSection(int index) {
 	_activeIndex = index;
 	activateCallback();
 	setSelectedSection(index);
+	if (index >= 0 && index < sectionsCount()) {
+		const auto id = quint64(index + 1);
+		Ui::Accessibility::StateChanged(this, id);
+		Ui::Accessibility::SelectionChanged(this, id);
+	}
 }
 
 void DiscreteSlider::activateCallback() {
@@ -104,6 +110,7 @@ std::vector<DiscreteSlider::Section> &DiscreteSlider::sectionsRef() {
 void DiscreteSlider::addSection(const QString &label) {
 	_sections.push_back(Section(label, getLabelStyle()));
 	resizeToWidth(width());
+	Ui::Accessibility::StructureChanged(this);
 }
 
 void DiscreteSlider::addSection(
@@ -112,6 +119,7 @@ void DiscreteSlider::addSection(
 	context.repaint = [this] { update(); };
 	_sections.push_back(Section(label, getLabelStyle(), context));
 	resizeToWidth(width());
+	Ui::Accessibility::StructureChanged(this);
 }
 
 void DiscreteSlider::setSections(const std::vector<QString> &labels) {
@@ -150,6 +158,7 @@ void DiscreteSlider::refresh() {
 	}
 	resizeToWidth(width());
 	update();
+	Ui::Accessibility::StructureChanged(this);
 }
 
 DiscreteSlider::Range DiscreteSlider::getFinalActiveRange() const {
@@ -188,6 +197,185 @@ void DiscreteSlider::enumerateSections(
 			return;
 		}
 	}
+}
+
+// Sections behave as tabs: each label is a PageTab, selection follows
+// activeSection(), and keyboard/AT activation goes through the same
+// setSelectedSection()/setActiveSection() path as a mouse release.
+QAccessible::Role DiscreteSlider::a11yRole() const {
+	return QAccessible::PageTabList;
+}
+
+QString DiscreteSlider::a11yName() const {
+	return {};
+}
+
+QAccessible::State DiscreteSlider::a11yState() const {
+	auto state = QAccessible::State();
+	state.focusable = true;
+	state.focused = hasFocus();
+	return state;
+}
+
+int DiscreteSlider::a11yChildCount() const {
+	return sectionsCount();
+}
+
+Ui::Accessibility::Child DiscreteSlider::a11yChild(int index) const {
+	if (index < 0 || index >= sectionsCount()) {
+		return {};
+	}
+	const auto &section = _sections[index];
+	auto result = Ui::Accessibility::Child();
+	result.id = quint64(index + 1);
+	result.role = QAccessible::PageTab;
+	result.name = section.label.toString();
+	result.rect = QRect(section.left, 0, section.width, height());
+	result.actions = {
+		QAccessibleActionInterface::pressAction(),
+		QAccessibleActionInterface::setFocusAction(),
+	};
+	result.state.focusable = true;
+	result.state.selectable = true;
+	result.state.selected = (index == _activeIndex);
+	result.state.focused = hasFocus() && (index == _selected);
+	return result;
+}
+
+int DiscreteSlider::a11yIndexOfChild(quint64 id) const {
+	if (!id) {
+		return -1;
+	}
+	const auto index = int(id) - 1;
+	return (index >= 0 && index < sectionsCount()) ? index : -1;
+}
+
+QStringList DiscreteSlider::a11yActions(quint64 id) const {
+	if (!id || a11yIndexOfChild(id) < 0) {
+		return {};
+	}
+	return {
+		QAccessibleActionInterface::pressAction(),
+		QAccessibleActionInterface::setFocusAction(),
+	};
+}
+
+void DiscreteSlider::a11yDoAction(quint64 id, const QString &action) {
+	const auto index = a11yIndexOfChild(id);
+	if (index < 0) {
+		return;
+	}
+	if (action == QAccessibleActionInterface::setFocusAction()) {
+		setSelectedSection(index);
+		if (!hasFocus()) {
+			setFocus(Qt::OtherFocusReason);
+		}
+		update();
+		Ui::Accessibility::FocusChanged(this, id);
+		Ui::Accessibility::StateChanged(this, id);
+	} else if (action == QAccessibleActionInterface::pressAction()) {
+		setSelectedSection(index);
+		setActiveSection(index);
+		update();
+		Ui::Accessibility::FocusChanged(this, id);
+		Ui::Accessibility::StateChanged(this, id);
+	}
+}
+
+quint64 DiscreteSlider::a11yFocusedChild() const {
+	if (!hasFocus()) {
+		return 0;
+	}
+	auto index = _selected;
+	if (index < 0 || index >= sectionsCount()) {
+		index = _activeIndex;
+	}
+	return (index >= 0 && index < sectionsCount()) ? quint64(index + 1) : 0;
+}
+
+bool DiscreteSlider::a11ySelectionList() const {
+	return true;
+}
+
+std::vector<quint64> DiscreteSlider::a11ySelectedChildren() const {
+	if (_activeIndex < 0 || _activeIndex >= sectionsCount()) {
+		return {};
+	}
+	return { quint64(_activeIndex + 1) };
+}
+
+bool DiscreteSlider::a11ySelectChild(quint64 id, bool selected) {
+	if (!selected) {
+		return false;
+	}
+	const auto index = a11yIndexOfChild(id);
+	if (index < 0) {
+		return false;
+	}
+	setSelectedSection(index);
+	setActiveSection(index);
+	if (!hasFocus()) {
+		setFocus(Qt::OtherFocusReason);
+	}
+	update();
+	Ui::Accessibility::StateChanged(this, id);
+	return true;
+}
+
+void DiscreteSlider::keyPressEvent(QKeyEvent *e) {
+	const auto count = sectionsCount();
+	if (!count) {
+		RpWidget::keyPressEvent(e);
+		return;
+	}
+	auto target = (_selected >= 0 && _selected < count) ? _selected : _activeIndex;
+	target = std::clamp(target, 0, count - 1);
+	const auto rtl = (layoutDirection() == Qt::RightToLeft);
+	switch (e->key()) {
+	case Qt::Key_Left:
+	case Qt::Key_Up:
+		target = std::clamp(target + (rtl ? 1 : -1), 0, count - 1);
+		break;
+	case Qt::Key_Right:
+	case Qt::Key_Down:
+		target = std::clamp(target + (rtl ? -1 : 1), 0, count - 1);
+		break;
+	case Qt::Key_Home:
+		target = 0;
+		break;
+	case Qt::Key_End:
+		target = count - 1;
+		break;
+	case Qt::Key_Return:
+	case Qt::Key_Enter:
+	case Qt::Key_Space:
+		a11ySelectChild(quint64(target + 1), true);
+		e->accept();
+		return;
+	default:
+		RpWidget::keyPressEvent(e);
+		return;
+	}
+	setSelectedSection(target);
+	update();
+	Ui::Accessibility::FocusChanged(this, quint64(target + 1));
+	Ui::Accessibility::StateChanged(this, quint64(target + 1));
+	e->accept();
+}
+
+void DiscreteSlider::focusInEvent(QFocusEvent *e) {
+	RpWidget::focusInEvent(e);
+	if (_selected < 0 || _selected >= sectionsCount()) {
+		_selected = std::clamp(_activeIndex, 0, std::max(0, sectionsCount() - 1));
+	}
+	Ui::Accessibility::FocusChanged(this);
+	update();
+}
+
+void DiscreteSlider::focusOutEvent(QFocusEvent *e) {
+	RpWidget::focusOutEvent(e);
+	Ui::Accessibility::FocusChanged(this);
+	update();
 }
 
 void DiscreteSlider::mousePressEvent(QMouseEvent *e) {

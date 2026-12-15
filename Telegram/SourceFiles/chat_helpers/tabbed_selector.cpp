@@ -1296,8 +1296,19 @@ void TabbedSelector::setAllowEmojiWithoutPremium(bool allow) {
 	}
 }
 
+// Painted panel containers need an explicit role so Qt keeps their real tab
+// strip and scroll area reachable in the accessible parent chain.
+QAccessible::Role TabbedSelector::accessibilityRole() {
+	return QAccessible::Pane;
+}
+
+QString TabbedSelector::accessibilityName() {
+	return tr::lng_emoji_sticker_gif(tr::now);
+}
+
 void TabbedSelector::createTabsSlider() {
 	_tabsSlider.create(this, _st.tabs);
+	_tabsSlider->setAccessibleName(tr::lng_edit_topics_tabs(tr::now));
 
 	fillTabsSliderSections();
 

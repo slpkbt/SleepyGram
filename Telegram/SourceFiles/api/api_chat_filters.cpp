@@ -170,6 +170,10 @@ public:
 		std::vector<not_null<PeerData*>> additional);
 
 	void prepare() override;
+	[[nodiscard]] bool rowCheckable(
+		not_null<PeerListRow*> row) const override {
+		return _checkable.contains(row->peer());
+	}
 	void rowClicked(not_null<PeerListRow*> row) override;
 	void rowRightActionClicked(not_null<PeerListRow*> row) override;
 	Main::Session &session() const override;

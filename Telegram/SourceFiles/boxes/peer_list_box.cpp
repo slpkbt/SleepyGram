@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "boxes/peer_list_box.h"
 
+#include "boxes/peer_list_controllers.h"
 #include "boxes/peer_list_section_headers.h"
 #include "boxes/peer_list_section_index.h"
 #include "history/history.h" // chatListNameSortKey.
@@ -35,6 +36,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "data/data_changes.h"
 #include "data/stickers/data_custom_emoji.h"
+#include "base/call_delayed.h"
 #include "base/qt/qt_key_modifiers.h"
 #include "base/unixtime.h"
 #include "styles/style_layers.h"
@@ -48,6 +50,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // AyuGram includes
 #include "styles/style_ayu_icons.h"
 #include "ayu/ui/ayu_userpic.h"
+#include "ui/accessibility/accessibility.h"
 
 
 [[nodiscard]] PeerListRowId UniqueRowIdFromString(const QString &d) {
@@ -1187,6 +1190,12 @@ void PeerListRow::finishCheckedAnimation() {
 	_checkbox->setChecked(_checkbox->checked(), anim::type::instant);
 }
 
+namespace {
+
+void InstallPeerListAccessibility(PeerListContent *content);
+
+} // namespace
+
 PeerListContent::PeerListContent(
 	QWidget *parent,
 	not_null<PeerListController*> controller)
@@ -1195,6 +1204,7 @@ PeerListContent::PeerListContent(
 , _controller(controller)
 , _rowHeight(_st.item.height)
 , _rowsScrollCache([this] { update(); }) {
+	setFocusPolicy(Qt::StrongFocus);
 	Ui::SetupSelectingScroll(this, [=](int pixels) {
 		_scrollToRequests.fire({ _visibleTop + pixels, -1 });
 	}, [=](QPoint globalPosition) {
@@ -1238,6 +1248,256 @@ PeerListContent::PeerListContent(
 	}, lifetime());
 
 	_repaintByStatus.setCallback([this] { update(); });
+	InstallPeerListAccessibility(this);
+}
+
+namespace {
+
+constexpr auto kAccessibilityFallbackRowId = quint64(1) << 63;
+
+[[nodiscard]] quint64 AccessibilityRowId(PeerListRow *row, int index) {
+	if (!row) {
+		return 0;
+	}
+	const auto id = row->id();
+	return id ? id : (kAccessibilityFallbackRowId | quint64(index + 1));
+}
+
+} // namespace
+
+PeerListRow *PeerListContent::a11yRowAt(int index) const {
+	const auto count = shownRowsCount();
+	if (index < 0 || index >= count) {
+		return nullptr;
+	}
+	return showingSearch()
+		? _filterResults[index].get()
+		: _rows[index].get();
+}
+
+int PeerListContent::a11yRowIndexOf(quint64 id) const {
+	if (!id) {
+		return -1;
+	}
+	if (id & kAccessibilityFallbackRowId) {
+		const auto index = int(id & ~kAccessibilityFallbackRowId) - 1;
+		const auto row = a11yRowAt(index);
+		return (row && !row->id()) ? index : -1;
+	}
+	const auto count = shownRowsCount();
+	for (auto i = 0; i != count; ++i) {
+		const auto row = a11yRowAt(i);
+		if (row && row->id() == id) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+void PeerListContent::notifyAccessibilitySelection() {
+	if (!isVisible()) {
+		return;
+	}
+	const auto index = _selected.index.value;
+	if (const auto row = a11yRowAt(index)) {
+		const auto id = AccessibilityRowId(row, index);
+		Ui::Accessibility::FocusChanged(this, id);
+		Ui::Accessibility::StateChanged(this, id);
+	} else {
+		Ui::Accessibility::FocusChanged(this);
+	}
+}
+
+struct PeerListProvider final
+	: public QObject
+	, public Ui::Accessibility::Provider {
+	explicit PeerListProvider(PeerListContent *content)
+	: QObject(content)
+	, _content(content) {
+		Ui::Accessibility::InstallProvider(content, this);
+	}
+	~PeerListProvider() override {
+		Ui::Accessibility::UninstallProvider(this);
+	}
+
+	[[nodiscard]] QAccessible::Role a11yRole() const override {
+		return QAccessible::List;
+	}
+	[[nodiscard]] QString a11yName() const override {
+		return {};
+	}
+	[[nodiscard]] QAccessible::State a11yState() const override {
+		auto state = QAccessible::State();
+		state.focusable = true;
+		state.focused = _content->hasFocus();
+		return state;
+	}
+	[[nodiscard]] int a11yChildCount() const override {
+		return _content->shownRowsCount();
+	}
+	[[nodiscard]] Ui::Accessibility::Child a11yChild(int index) const override {
+		const auto row = _content->a11yRowAt(index);
+		if (!row) {
+			return {};
+		}
+		auto result = Ui::Accessibility::Child();
+		const auto checkable = _content->_controller->rowCheckable(row);
+		result.id = AccessibilityRowId(row, index);
+		result.role = checkable
+			? QAccessible::CheckBox
+			: QAccessible::ListItem;
+		result.name = row->name().toString();
+		const auto top = std::max(
+			0,
+			_content->getRowTop(PeerListContent::RowIndex(index)));
+		result.rect = QRect(
+			0,
+			top,
+			_content->width(),
+			std::max(1, _content->_rowHeight));
+		result.actions = row->disabled()
+			? QStringList()
+			: QStringList{
+				QAccessibleActionInterface::pressAction(),
+				QAccessibleActionInterface::setFocusAction(),
+			};
+		result.state.focusable = !row->disabled();
+		result.state.selectable = true;
+		result.state.disabled = row->disabled();
+		result.state.selected = (index == _content->_selected.index.value);
+		result.state.focused = _content->hasFocus() && result.state.selected;
+		if (checkable) {
+			result.state.checkable = true;
+			result.state.checked = _content->_controller->delegate()
+				->peerListIsRowChecked(row);
+		}
+		return result;
+	}
+	[[nodiscard]] int a11yIndexOfChild(quint64 id) const override {
+		return _content->a11yRowIndexOf(id);
+	}
+	[[nodiscard]] QStringList a11yActions(quint64 id) const override {
+		const auto index = a11yRowIndexOf(id);
+		const auto row = _content->a11yRowAt(index);
+		return (!row || row->disabled())
+			? QStringList()
+			: QStringList{
+				QAccessibleActionInterface::pressAction(),
+				QAccessibleActionInterface::setFocusAction(),
+			};
+	}
+	void a11yDoAction(quint64 id, const QString &action) override {
+		const auto index = a11yRowIndexOf(id);
+		const auto row = _content->a11yRowAt(index);
+		if (!row || row->disabled()) {
+			return;
+		}
+		const auto selectRow = [&] {
+			const auto hadFocus = _content->hasFocus();
+			_content->setSelected(PeerListContent::Selected(index, 0));
+			if (!hadFocus) {
+				_content->setFocus(Qt::OtherFocusReason);
+			}
+			const auto top = std::max(
+			0,
+			_content->getRowTop(PeerListContent::RowIndex(index)));
+			_content->_scrollToRequests.fire({
+				top,
+				top + std::max(1, int(_content->_rowHeight)),
+			});
+			if (hadFocus) {
+				_content->notifyAccessibilitySelection();
+			}
+		};
+		if (action == QAccessibleActionInterface::setFocusAction()) {
+			selectRow();
+		} else if (action == QAccessibleActionInterface::pressAction()) {
+			selectRow();
+			if (_content->_controller->rowCheckable(row)) {
+				_content->_controller->rowToggleChecked(row);
+			} else {
+				_content->_controller->rowClicked(row);
+			}
+		}
+	}
+	[[nodiscard]] quint64 a11yFocusedChild() const override {
+		if (!_content->hasFocus()) {
+			return 0;
+		}
+		const auto index = _content->_selected.index.value;
+		const auto row = _content->a11yRowAt(index);
+		return row ? AccessibilityRowId(row, index) : 0;
+	}
+
+private:
+	[[nodiscard]] int a11yRowIndexOf(quint64 id) const {
+		return _content->a11yRowIndexOf(id);
+	}
+
+	QPointer<PeerListContent> _content;
+};
+
+namespace {
+
+void InstallPeerListAccessibility(PeerListContent *content) {
+	new PeerListProvider(content);
+}
+
+} // namespace
+
+void PeerListContent::keyPressEvent(QKeyEvent *e) {
+	switch (e->key()) {
+	case Qt::Key_Down:
+		selectSkip(1);
+		e->accept();
+		return;
+	case Qt::Key_Up:
+		selectSkip(-1);
+		e->accept();
+		return;
+	case Qt::Key_PageDown:
+		selectSkipPage(height(), 1);
+		e->accept();
+		return;
+	case Qt::Key_PageUp:
+		selectSkipPage(height(), -1);
+		e->accept();
+		return;
+	case Qt::Key_Return:
+	case Qt::Key_Enter:
+		submitted();
+		e->accept();
+		return;
+	case Qt::Key_Space:
+		if (const auto row = getRow(_selected.index);
+			row && _controller->rowCheckable(row)) {
+			_controller->rowToggleChecked(row);
+			e->accept();
+			return;
+		}
+		break;
+	}
+	RpWidget::keyPressEvent(e);
+}
+
+void PeerListContent::focusInEvent(QFocusEvent *e) {
+	RpWidget::focusInEvent(e);
+	base::call_delayed(0, this, [=] {
+		if (!hasFocus()) {
+			return;
+		}
+		const auto index = _selected.index.value;
+		if (const auto row = a11yRowAt(index)) {
+			Ui::Accessibility::FocusChanged(this, AccessibilityRowId(row, index));
+		} else {
+			Ui::Accessibility::FocusChanged(this);
+		}
+	});
+}
+
+void PeerListContent::focusOutEvent(QFocusEvent *e) {
+	RpWidget::focusOutEvent(e);
+	Ui::Accessibility::FocusChanged(this);
 }
 
 void PeerListContent::setMode(Mode mode) {
@@ -1309,6 +1569,9 @@ void PeerListContent::changeCheckState(
 	row->setChecked(checked, _st.item.checkbox, animated, [=] {
 		updateRow(row);
 	});
+	if (isVisible()) {
+		Ui::Accessibility::StateChanged(this, AccessibilityRowId(row, row->absoluteIndex()));
+	}
 }
 
 void PeerListContent::setRowHidden(not_null<PeerListRow*> row, bool hidden) {
@@ -1428,6 +1691,9 @@ void PeerListContent::refreshIndices() {
 	auto index = 0;
 	for (auto &row : _rows) {
 		row->setAbsoluteIndex(index++);
+	}
+	if (isVisible()) {
+		Ui::Accessibility::StructureChanged(this);
 	}
 }
 
@@ -2309,6 +2575,7 @@ PeerListContent::SkipResult PeerListContent::selectSkip(int direction) {
 	_mouseSelection = false;
 	_lastMousePosition = std::nullopt;
 
+	const auto previousSelected = _selected.index.value;
 	auto newSelectedIndex = _selected.index.value + direction;
 
 	auto result = SkipResult();
@@ -2386,6 +2653,9 @@ PeerListContent::SkipResult PeerListContent::selectSkip(int direction) {
 
 	_selectedIndex = _selected.index.value;
 	result.reallyMovedTo = _selected.index.value;
+	if (_selected.index.value != previousSelected) {
+		notifyAccessibilitySelection();
+	}
 	return result;
 }
 
@@ -2398,6 +2668,7 @@ void PeerListContent::selectSkipPage(int height, int direction) {
 }
 
 void PeerListContent::selectLast() {
+	const auto previousSelected = _selected.index.value;
 	const auto rowsCount = shownRowsCount();
 	const auto newSelectedIndex = rowsCount - 1;
 	_selected.index.value = newSelectedIndex;
@@ -2411,6 +2682,9 @@ void PeerListContent::selectLast() {
 	update();
 
 	_selectedIndex = _selected.index.value;
+	if (_selected.index.value != previousSelected) {
+		notifyAccessibilitySelection();
+	}
 }
 
 rpl::producer<int> PeerListContent::selectedIndexValue() const {

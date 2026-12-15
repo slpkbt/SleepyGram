@@ -3090,6 +3090,14 @@ object_ptr<Ui::BoxContent> PrepareChooseRecipientBox(
 
 		using PeerListController::setSearchNoResultsText;
 
+		[[nodiscard]] bool rowCheckable(
+				not_null<PeerListRow*> row) const override {
+			const auto peer = row->peer();
+			return _selectable
+				&& !peer->isForum()
+				&& !peer->isMonoforum()
+				&& !JoinedCommunityChats(peer);
+		}
 		void rowClicked(not_null<PeerListRow*> row) override final {
 			if (!_selectable) {
 				return ChooseRecipientBoxController::rowClicked(row);
@@ -3472,6 +3480,26 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 
 		using PeerListController::setSearchNoResultsText;
 
+		[[nodiscard]] bool rowCheckable(
+				not_null<PeerListRow*> row) const override {
+			const auto peer = row->peer();
+			return !peer->isForum()
+				&& !peer->isMonoforum()
+				&& !JoinedCommunityChats(peer);
+		}
+		void rowToggleChecked(not_null<PeerListRow*> row) override {
+			const auto peer = row->peer();
+			const auto count = delegate()->peerListSelectedRowsCount();
+			if (showLockedError(row)
+				|| (count && (peer->isForum()
+					|| peer->isMonoforum()
+					|| JoinedCommunityChats(peer)))) {
+				return;
+			}
+			delegate()->peerListSetRowChecked(row, !row->checked());
+			_selectionChanges.fire({});
+			refreshSuggestionChecked();
+		}
 		void rowClicked(not_null<PeerListRow*> row) override final {
 			const auto count = delegate()->peerListSelectedRowsCount();
 			const auto forum = row->peer()->isForum();

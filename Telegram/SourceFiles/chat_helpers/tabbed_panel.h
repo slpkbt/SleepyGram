@@ -69,6 +69,8 @@ public:
 	~TabbedPanel();
 
 protected:
+	QAccessible::Role accessibilityRole() override;
+	QString accessibilityName() override;
 	void enterEventHook(QEnterEvent *e) override;
 	void leaveEventHook(QEvent *e) override;
 	void otherEnter();

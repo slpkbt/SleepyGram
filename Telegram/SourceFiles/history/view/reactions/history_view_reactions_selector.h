@@ -15,6 +15,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/effects/round_area_with_shadow.h"
 #include "ui/rp_widget.h"
 
+// AyuGram includes
+#include "ui/accessibility/accessibility.h"
+
+
 namespace Data {
 struct Reaction;
 struct ReactionId;
@@ -75,7 +79,9 @@ private:
 
 };
 
-class Selector final : public Ui::RpWidget {
+class Selector final
+	: public Ui::RpWidget
+	, public Ui::Accessibility::Provider {
 public:
 	Selector(
 		not_null<QWidget*> parent,
@@ -122,6 +128,16 @@ public:
 		bool appearing,
 		bool toggling);
 
+	QAccessible::Role a11yRole() const override;
+	QString a11yName() const override;
+	QAccessible::State a11yState() const override;
+	int a11yChildCount() const override;
+	Ui::Accessibility::Child a11yChild(int index) const override;
+	int a11yIndexOfChild(quint64 id) const override;
+	QStringList a11yActions(quint64 id) const override;
+	void a11yDoAction(quint64 id, const QString &action) override;
+	quint64 a11yFocusedChild() const override;
+
 private:
 	static constexpr int kFramesCount = 32;
 
@@ -151,6 +167,10 @@ private:
 
 	void showEvent(QShowEvent *e) override;
 	void paintEvent(QPaintEvent *e) override;
+	bool eventFilter(QObject *watched, QEvent *e) override;
+	void keyPressEvent(QKeyEvent *e) override;
+	void focusInEvent(QFocusEvent *e) override;
+	void focusOutEvent(QFocusEvent *e) override;
 	void mouseMoveEvent(QMouseEvent *e) override;
 	void leaveEventHook(QEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
@@ -174,6 +194,8 @@ private:
 	[[nodiscard]] int lookupSelectedIndex(QPoint position) const;
 	void setSelected(int index);
 
+	[[nodiscard]] Ui::PopupMenu *attachedMenu() const;
+	void focusMenuItem(bool first);
 	void expand();
 	void cacheExpandIcon();
 	void createList();
@@ -182,6 +204,32 @@ private:
 	void preloadAllRecentsAnimations();
 
 	[[nodiscard]] int skipYBubbleUpShift() const;
+
+	enum class AccessibleKind : quint8 {
+		Reaction = 1,
+		More = 2,
+		Scroll = 3,
+	};
+	struct AccessibleEntry {
+		AccessibleKind kind = AccessibleKind::Reaction;
+		int index = 0;
+	};
+	[[nodiscard]] int accessibilityStripCount() const;
+	[[nodiscard]] int accessibilityScrollIndex() const;
+	[[nodiscard]] bool accessibilityEntryAt(
+		int flatIndex,
+		AccessibleEntry &result) const;
+	[[nodiscard]] bool accessibilityEntryById(
+		quint64 id,
+		AccessibleEntry &result) const;
+	[[nodiscard]] quint64 accessibilityId(
+		const AccessibleEntry &entry) const;
+	[[nodiscard]] QRect accessibilityRect(int index) const;
+	[[nodiscard]] QString accessibilityReactionName(int index) const;
+	[[nodiscard]] int accessibilitySelectedIndex() const;
+	void selectAccessibilityIndex(int index);
+	void activateAccessibilityIndex(int index);
+	void notifyAccessibilityFocus(quint64 id);
 
 	const style::EmojiPan &_st;
 	const std::shared_ptr<ChatHelpers::Show> _show;
