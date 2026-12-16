@@ -15,6 +15,7 @@
 
 #include <map>
 #include <unordered_set>
+#include <vector>
 #include <QByteArray>
 
 
@@ -117,6 +118,8 @@ public:
 	[[nodiscard]] bool sendOnlinePacketsLocked() const { return _sendOnlinePacketsLocked.current(); }
 	[[nodiscard]] bool sendUploadProgressLocked() const { return _sendUploadProgressLocked.current(); }
 	[[nodiscard]] bool sendOfflinePacketAfterOnlineLocked() const { return _sendOfflinePacketAfterOnlineLocked.current(); }
+	[[nodiscard]] const std::vector<uint64> &exceptionPeerIds() const { return _exceptionPeerIds; }
+	[[nodiscard]] const std::vector<int> &exceptionFolderIds() const { return _exceptionFolderIds; }
 
 	void setSendReadMessages(bool val);
 	void setSendReadStories(bool val);
@@ -135,6 +138,8 @@ public:
 	void setSendOnlinePacketsLocked(bool val);
 	void setSendUploadProgressLocked(bool val);
 	void setSendOfflinePacketAfterOnlineLocked(bool val);
+	void setExceptionPeerIds(std::vector<uint64> value);
+	void setExceptionFolderIds(std::vector<int> value);
 
 	[[nodiscard]] rpl::producer<bool> sendReadMessagesValue() const { return _sendReadMessages.value(); }
 	[[nodiscard]] rpl::producer<bool> sendReadMessagesChanges() const { return _sendReadMessages.changes(); }
@@ -191,6 +196,9 @@ private:
 	rpl::variable<bool> _sendOnlinePacketsLocked = false;
 	rpl::variable<bool> _sendUploadProgressLocked = false;
 	rpl::variable<bool> _sendOfflinePacketAfterOnlineLocked = false;
+
+	std::vector<uint64> _exceptionPeerIds;
+	std::vector<int> _exceptionFolderIds;
 };
 
 void to_json(nlohmann::json &j, const GhostModeAccountSettings &s);

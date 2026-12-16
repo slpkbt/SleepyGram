@@ -305,15 +305,17 @@ void Histories::readInboxTill(
 		bool force) {
 	Expects(IsServerMsgId(tillId) || (!tillId && !force));
 	const auto &ghost = AyuSettings::ghost(&session());
-	const auto policy = AyuSettings::chatReadReceiptPolicy(
+	const auto peerId = history->peer->id.value;
+	const auto policy = AyuSettings::chatReadReceiptPolicy(&session(), peerId);
+	const auto sendRead = AyuSettings::shouldSendReadMessages(
 		&session(),
-		history->peer->id.value);
+		peerId);
 	if (IsServerMsgId(tillId)
 		&& ghost.rememberGhostRead()
 		&& (policy == ChatReadReceiptPolicy::ReadLocally
 			|| (policy == ChatReadReceiptPolicy::Inherit
 				&& ghost.isGhostModeActive()
-				&& !ghost.sendReadMessages()))) {
+				&& !sendRead))) {
 		const auto item = history->owner().message(history->peer->id, tillId);
 		if (!item || (!item->out() && item->isRegular())) {
 			AyuSettings::advanceGhostRead(
@@ -323,9 +325,7 @@ void Histories::readInboxTill(
 				tillId.bare);
 		}
 	}
-	const auto suppressed = !AyuSettings::shouldSendReadMessages(
-		&session(),
-		history->peer->id.value);
+	const auto suppressed = !sendRead;
 	if (suppressed) {
 		sendReadRequests();
 	}
@@ -626,14 +626,17 @@ void Histories::changeDialogUnreadMark(
 		not_null<History*> history,
 		bool unread) {
 	const auto &ghost = AyuSettings::ghost(&_owner->session());
+	const auto peerId = history->peer->id.value;
 	const auto policy = AyuSettings::chatReadReceiptPolicy(
 		&_owner->session(),
-		history->peer->id.value);
+		peerId);
 	if (unread
 		&& (policy == ChatReadReceiptPolicy::ReadLocally
 			|| (policy == ChatReadReceiptPolicy::Inherit
 				&& ghost.isGhostModeActive()
-				&& !ghost.sendReadMessages()))
+				&& !AyuSettings::shouldSendReadMessages(
+					&_owner->session(),
+					peerId)))
 		&& ghost.rememberGhostRead()) {
 		AyuSettings::markGhostReadManuallyUnread(
 			_owner->session().userId().bare,

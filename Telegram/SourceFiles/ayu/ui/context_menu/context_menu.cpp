@@ -1248,8 +1248,9 @@ void AddReadUntilAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item) {
 		return;
 	}
 
-	const auto &ghost = AyuSettings::ghost(&readItem->history()->session());
-	if (ghost.sendReadMessages()) {
+	if (AyuSettings::shouldSendReadMessages(
+			&readItem->history()->session(),
+			readItem->history()->peer->id.value)) {
 		return;
 	}
 

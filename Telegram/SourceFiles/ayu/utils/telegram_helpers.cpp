@@ -273,7 +273,9 @@ void markReadAfterAction(not_null<History*> history) {
 		&history->session(),
 		history->peer->id.value);
 	if (policy == ChatReadReceiptPolicy::ReadLocally
-		|| ghost.sendReadMessages()
+		|| AyuSettings::shouldSendReadMessages(
+			&history->session(),
+			history->peer->id.value)
 		|| !ghost.markReadAfterAction()) {
 		return;
 	}

@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "api/api_send_progress.h"
+#include "ayu/ghost_exceptions.h"
 
 #include "main/main_session.h"
 #include "history/history.h"
@@ -118,9 +119,7 @@ void SendProgressManager::send(const Key &key, int progress) {
 	}
 
 	// AyuGram sendUploadProgress
-	const auto &ghost = AyuSettings::ghost(_session);
-	if (!ghost.sendUploadProgress())
-	{
+	if (!Ayu::GhostExceptions::ShouldSendUploadProgress(_session, key.history)) {
 		DEBUG_LOG(("[SleepyGram] Don't send upload progress"));
 		return;
 	}

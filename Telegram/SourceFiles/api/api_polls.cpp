@@ -348,7 +348,7 @@ void Polls::sendVotes(
 		}
 		_session->updates().applyUpdates(result);
 		const auto &ghost = AyuSettings::ghost(_session);
-		if (!ghost.sendReadMessages()
+		if (!AyuSettings::shouldSendReadMessages(_session, peer->id.value)
 			&& ghost.markReadAfterAction()
 			&& item) {
 			readHistory(item);

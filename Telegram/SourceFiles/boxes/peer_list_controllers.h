@@ -199,6 +199,7 @@ protected:
 	virtual void updateRowHook(not_null<Row*> row) {
 	}
 	virtual QString emptyBoxText() const;
+	void reloadChatsRows();
 
 private:
 	void rebuildRows();

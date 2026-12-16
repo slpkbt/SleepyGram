@@ -1245,6 +1245,7 @@ public:
 	void showFinished() override;
 
 	void appendQueryChangedCallback(Fn<void(QString)>);
+	void clearSearchQuery();
 
 protected:
 	void prepare() override;

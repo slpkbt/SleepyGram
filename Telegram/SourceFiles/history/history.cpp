@@ -2904,12 +2904,15 @@ Dialogs::UnreadState History::computeUnreadState() const {
 	const auto readPolicy = AyuSettings::chatReadReceiptPolicy(
 		&session(),
 		peer->id.value);
+	const auto sendRead = AyuSettings::shouldSendReadMessages(
+		&session(),
+		peer->id.value);
 	auto ghostReadTill = MsgId(0);
 	if (_unreadCount
 		&& (readPolicy == ChatReadReceiptPolicy::ReadLocally
 			|| (readPolicy == ChatReadReceiptPolicy::Inherit
 				&& ghost.isGhostModeActive()
-				&& !ghost.sendReadMessages()))
+				&& !sendRead))
 		&& ghost.rememberGhostRead()) {
 		const auto accountId = session().userId().bare;
 		if (const auto watermark = AyuSettings::ghostReadState(accountId).find(

@@ -6,6 +6,7 @@
 // Copyright @Radolyn, 2026
 #include "ayu/ayu_settings.h"
 #include "ayu/ayu_preferences_migration.h"
+#include "ayu/ghost_exceptions.h"
 
 #include "ayu/ayu_infra.h"
 #include "ayu/data/ayu_database.h"
@@ -18,8 +19,11 @@
 #include "ayu/features/streamer_mode/streamer_mode.h"
 #include "ayu/ui/ayu_logo.h"
 #include "core/application.h"
+#include "data/data_chat_filters.h"
 #include "data/data_histories.h"
+#include "data/data_peer.h"
 #include "data/data_session.h"
+#include "history/history.h"
 #include "features/filters/filters_cache_controller.h"
 #include "features/translator/ayu_translator.h"
 #include "main/main_account.h"
@@ -36,8 +40,10 @@
 #include "ayu/utils/windows_utils.h"
 #endif
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <limits>
 #include <fstream>
 #include <map>
 #include <ranges>
@@ -306,17 +312,48 @@ bool validatePreferences(const json &preferences, QString *error) {
 bool validateGhostMode(const json &ghostMode, QString *error) {
 	GhostModeAccountSettings defaults;
 	const auto example = json(defaults);
-	std::vector<std::string> keys;
-	for (const auto &[key, value] : example.items()) {
-		keys.push_back(key);
-	}
-	if (!hasExactKeys(ghostMode, keys)) {
+	const auto isOptionalArray = [](std::string_view key) {
+		return key == "ghostExceptionPeers"
+			|| key == "ghostExceptionFolders";
+	};
+	if (!ghostMode.is_object()) {
 		*error = u"The account settings section is incomplete or contains unsupported fields."_q;
 		return false;
 	}
-	for (const auto &[key, value] : example.items()) {
-		if (!matchesJsonType(ghostMode.at(key), value)) {
+	for (const auto &[key, value] : ghostMode.items()) {
+		if (!example.contains(key)) {
+			*error = u"The account settings section is incomplete or contains unsupported fields."_q;
+			return false;
+		}
+		if (!isOptionalArray(key) && !matchesJsonType(value, example.at(key))) {
 			*error = u"An account setting has an invalid value type."_q;
+			return false;
+		}
+	}
+	for (const auto &[key, value] : example.items()) {
+		if (isOptionalArray(key)) {
+			const auto i = ghostMode.find(key);
+			if (i == ghostMode.end()) {
+				continue;
+			} else if (!i->is_array() || i->size() > 10000) {
+				*error = u"An account exception list is invalid or too large."_q;
+				return false;
+			}
+			for (const auto &entry : *i) {
+				if (!entry.is_number_integer()
+					|| entry.get<int64>() <= 0) {
+					*error = u"An account exception list has an invalid value."_q;
+					return false;
+				}
+				if (key == "ghostExceptionPeers"
+					&& !Ayu::GhostExceptions::IsValidExceptionPeerId(
+						uint64(entry.get<int64>()))) {
+					*error = u"An account exception list has an invalid peer id."_q;
+					return false;
+				}
+			}
+		} else if (!ghostMode.contains(key)) {
+			*error = u"The account settings section is incomplete or contains unsupported fields."_q;
 			return false;
 		}
 	}
@@ -582,6 +619,37 @@ void GhostModeAccountSettings::setRememberGhostRead(bool val) {
 	AyuSettings::save();
 }
 
+void GhostModeAccountSettings::setExceptionPeerIds(std::vector<uint64> value) {
+	value.erase(
+		std::remove_if(value.begin(), value.end(), [](uint64 id) {
+			return !Ayu::GhostExceptions::IsValidExceptionPeerId(id);
+		}),
+		value.end());
+	std::sort(value.begin(), value.end());
+	value.erase(std::unique(value.begin(), value.end()), value.end());
+	if (_exceptionPeerIds == value) {
+		return;
+	}
+	_exceptionPeerIds = std::move(value);
+	AyuSettings::save();
+}
+
+void GhostModeAccountSettings::setExceptionFolderIds(
+		std::vector<int> value) {
+	value.erase(
+		std::remove_if(value.begin(), value.end(), [](int id) {
+			return id <= 0;
+		}),
+		value.end());
+	std::sort(value.begin(), value.end());
+	value.erase(std::unique(value.begin(), value.end()), value.end());
+	if (_exceptionFolderIds == value) {
+		return;
+	}
+	_exceptionFolderIds = std::move(value);
+	AyuSettings::save();
+}
+
 void GhostModeAccountSettings::setGhostModeEnabled(bool val) {
 	if (!_sendReadMessagesLocked.current()) _sendReadMessages = !val;
 	if (!_sendReadStoriesLocked.current()) _sendReadStories = !val;
@@ -645,7 +713,9 @@ void to_json(nlohmann::json &j, const GhostModeAccountSettings &s) {
 		{"sendReadStoriesLocked", s._sendReadStoriesLocked.current()},
 		{"sendOnlinePacketsLocked", s._sendOnlinePacketsLocked.current()},
 		{"sendUploadProgressLocked", s._sendUploadProgressLocked.current()},
-		{"sendOfflinePacketAfterOnlineLocked", s._sendOfflinePacketAfterOnlineLocked.current()}
+		{"sendOfflinePacketAfterOnlineLocked", s._sendOfflinePacketAfterOnlineLocked.current()},
+		{"ghostExceptionPeers", s._exceptionPeerIds},
+		{"ghostExceptionFolders", s._exceptionFolderIds}
 	};
 }
 
@@ -672,6 +742,46 @@ void from_json(const nlohmann::json &j, GhostModeAccountSettings &s) {
 	s._sendOnlinePacketsLocked = j.value("sendOnlinePacketsLocked", false);
 	s._sendUploadProgressLocked = j.value("sendUploadProgressLocked", false);
 	s._sendOfflinePacketAfterOnlineLocked = j.value("sendOfflinePacketAfterOnlineLocked", false);
+	s._exceptionPeerIds.clear();
+	if (const auto i = j.find("ghostExceptionPeers");
+		i != j.end() && i->is_array()) {
+		for (const auto &entry : *i) {
+			if (entry.is_number_unsigned()) {
+				const auto id = entry.get<uint64>();
+				if (Ayu::GhostExceptions::IsValidExceptionPeerId(id)) {
+					s._exceptionPeerIds.push_back(id);
+				}
+			} else if (entry.is_number_integer()) {
+				const auto id = entry.get<int64>();
+				if (id > 0
+					&& Ayu::GhostExceptions::IsValidExceptionPeerId(uint64(id))) {
+					s._exceptionPeerIds.push_back(uint64(id));
+				}
+			}
+		}
+		std::sort(s._exceptionPeerIds.begin(), s._exceptionPeerIds.end());
+		s._exceptionPeerIds.erase(
+			std::unique(s._exceptionPeerIds.begin(), s._exceptionPeerIds.end()),
+			s._exceptionPeerIds.end());
+	}
+	s._exceptionFolderIds.clear();
+	if (const auto i = j.find("ghostExceptionFolders");
+		i != j.end() && i->is_array()) {
+		for (const auto &entry : *i) {
+			if (entry.is_number_integer()) {
+				const auto id = entry.get<int64>();
+				if (id > 0 && id <= std::numeric_limits<int>::max()) {
+					s._exceptionFolderIds.push_back(int(id));
+				}
+			}
+		}
+		std::sort(s._exceptionFolderIds.begin(), s._exceptionFolderIds.end());
+		s._exceptionFolderIds.erase(
+			std::unique(
+				s._exceptionFolderIds.begin(),
+				s._exceptionFolderIds.end()),
+			s._exceptionFolderIds.end());
+	}
 }
 
 void MessageShotSettings::setShowBackground(bool val) {
@@ -1351,7 +1461,8 @@ bool AyuSettings::shouldSendReadMessages(
 	switch (chatReadReceiptPolicy(session, peerId)) {
 	case ChatReadReceiptPolicy::ReadLocally: return false;
 	case ChatReadReceiptPolicy::SendReceipts: return true;
-	case ChatReadReceiptPolicy::Inherit: return ghost(session).sendReadMessages();
+	case ChatReadReceiptPolicy::Inherit: return ghost(session).sendReadMessages()
+		|| Ayu::GhostExceptions::HonestFor(session, peerId);
 	}
 	Unexpected("ChatReadReceiptPolicy value.");
 }
@@ -2488,3 +2599,55 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 		j["messageShotSettings"].get_to(s._messageShotSettings);
 	}
 }
+
+namespace Ayu::GhostExceptions {
+
+Selection SelectionFrom(const GhostModeAccountSettings &settings) {
+	return {
+		settings.exceptionPeerIds(),
+		settings.exceptionFolderIds(),
+	};
+}
+
+bool HonestFor(not_null<Main::Session*> session, uint64 peerId) {
+	if (!peerId) {
+		return false;
+	}
+	const auto selection = SelectionFrom(AyuSettings::ghost(session));
+	if (selection.peerIds.empty() && selection.folderIds.empty()) {
+		return false;
+	}
+	if (selection.folderIds.empty()) {
+		return std::binary_search(
+			selection.peerIds.begin(),
+			selection.peerIds.end(),
+			peerId);
+	}
+	const auto history = session->data().historyLoaded(PeerId(peerId));
+	if (!history) {
+		return false;
+	}
+	const auto &filters = session->data().chatsFilters().list();
+	return Matches(peerId, selection, [&](int folderId) {
+		const auto i = std::find_if(
+			filters.begin(),
+			filters.end(),
+			[&](const Data::ChatFilter &filter) {
+				return filter.id() == folderId;
+			});
+		return i != filters.end() && i->contains(history, true);
+	});
+}
+
+bool HonestFor(not_null<History*> history) {
+	return HonestFor(&history->session(), history->peer->id.value);
+}
+
+bool ShouldSendUploadProgress(
+		not_null<Main::Session*> session,
+		not_null<History*> history) {
+	return AyuSettings::ghost(session).sendUploadProgress()
+		|| HonestFor(history);
+}
+
+} // namespace Ayu::GhostExceptions

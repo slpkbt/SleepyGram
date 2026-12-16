@@ -497,6 +497,13 @@ QString ChatsListBoxController::emptyBoxText() const {
 	return tr::lng_contacts_not_found(tr::now);
 }
 
+void ChatsListBoxController::reloadChatsRows() {
+	while (delegate()->peerListFullRowsCount() > 0) {
+		delegate()->peerListRemoveRow(delegate()->peerListRowAt(0));
+	}
+	rebuildRows();
+}
+
 std::unique_ptr<PeerListRow> ChatsListBoxController::createSearchRow(
 		not_null<PeerData*> peer) {
 	return createRow(peer->owner().history(peer));

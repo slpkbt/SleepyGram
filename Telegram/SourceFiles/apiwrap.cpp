@@ -1492,7 +1492,6 @@ void ApiWrap::migrateFail(not_null<PeerData*> peer, const QString &error) {
 void ApiWrap::markContentsRead(
 		const base::flat_set<not_null<HistoryItem*>> &items) {
 	const auto &settings = AyuSettings::getInstance();
-	const auto &ghost = AyuSettings::ghost(&session());
 
 	auto markedIds = QVector<MTPint>();
 	auto channelMarkedIds = base::flat_map<
@@ -1510,7 +1509,10 @@ void ApiWrap::markContentsRead(
 			continue;
 		}
 
-		if (!ghost.sendReadMessages() && !passthrough) {
+		if (!AyuSettings::shouldSendReadMessages(
+				&session(),
+				item->history()->peer->id.value)
+			&& !passthrough) {
 			continue;
 		}
 
@@ -1546,8 +1548,10 @@ void ApiWrap::markContentsRead(not_null<HistoryItem*> item) {
 		return;
 	}
 
-	const auto &ghost = AyuSettings::ghost(&session());
-	if (!ghost.sendReadMessages() && !passthrough) {
+	if (!AyuSettings::shouldSendReadMessages(
+			&session(),
+			item->history()->peer->id.value)
+		&& !passthrough) {
 		return;
 	}
 

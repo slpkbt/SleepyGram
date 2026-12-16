@@ -871,13 +871,17 @@ int RepliesList::displayedUnreadCount() const {
 	auto result = (_inboxReadTillId > 1) ? unreadCountCurrent() : 0;
 	auto readTill = computeInboxReadTillFull();
 	const auto &ghost = AyuSettings::ghost(&_history->session());
+	const auto peerId = _history->peer->id.value;
 	const auto policy = AyuSettings::chatReadReceiptPolicy(
 		&_history->session(),
-		_history->peer->id.value);
+		peerId);
+	const auto sendRead = AyuSettings::shouldSendReadMessages(
+		&_history->session(),
+		peerId);
 	if ((policy == ChatReadReceiptPolicy::ReadLocally
 			|| (policy == ChatReadReceiptPolicy::Inherit
 				&& ghost.isGhostModeActive()
-				&& !ghost.sendReadMessages()))
+				&& !sendRead))
 		&& ghost.rememberGhostRead()) {
 		const auto accountId = _history->session().userId().bare;
 		if (const auto watermark = AyuSettings::ghostReadState(accountId).find(
@@ -995,11 +999,14 @@ void RepliesList::readTill(
 	const auto policy = AyuSettings::chatReadReceiptPolicy(
 		&_history->session(),
 		_history->peer->id.value);
+	const auto sendRead = AyuSettings::shouldSendReadMessages(
+		&_history->session(),
+		_history->peer->id.value);
 	if (ghost.rememberGhostRead()
 		&& (policy == ChatReadReceiptPolicy::ReadLocally
 			|| (policy == ChatReadReceiptPolicy::Inherit
 				&& ghost.isGhostModeActive()
-				&& !ghost.sendReadMessages()))) {
+				&& !sendRead))) {
 		AyuSettings::advanceGhostRead(
 			_history->session().userId().bare,
 			_history->peer->id.value,

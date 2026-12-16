@@ -146,6 +146,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
+#include "ayu/ghost_exceptions.h"
 #include "ayu/features/chat_lock/chat_lock.h"
 #include "ayu/features/forward/forward_prefs.h"
 #include "ayu/features/send_guard/send_guard.h"
@@ -362,6 +363,7 @@ private:
 	void addChatPinPolicy();
 	void addKeywordAlerts();
 	void addReadReceiptPolicy();
+	void addGhostExceptionAction();
 	void addSupportInfo();
 	void addInfo();
 	void addStoryArchive();
@@ -692,6 +694,35 @@ void Filler::addReadReceiptPolicy() {
 			add(tr::lng_ayu_read_receipts_send(tr::now), ChatReadReceiptPolicy::SendReceipts);
 		},
 	});
+}
+
+void Filler::addGhostExceptionAction() {
+	const auto history = _request.key.history();
+	if (!history || _sublist || _peer->isSelf()
+		|| _peer->isRepliesChat()
+		|| _peer->isVerifyCodes()) {
+		return;
+	}
+	const auto session = &history->session();
+	const auto peerId = _peer->id.value;
+	const auto peers = AyuSettings::ghost(session).exceptionPeerIds();
+	const auto checked = ranges::contains(peers, peerId);
+	_addAction(PeerMenuCallback::Args{
+		.text = checked
+			? tr::ayu_GhostExceptionsChatRemove(tr::now)
+			: tr::ayu_GhostExceptionsChatToggle(tr::now),
+		.handler = [=] {
+			auto &ghost = AyuSettings::ghost(session);
+			ghost.setExceptionPeerIds(
+				Ayu::GhostExceptions::TogglePeer(
+					ghost.exceptionPeerIds(),
+					peerId));
+		},
+	});
+	if (action) {
+		action->setCheckable(true);
+		action->setChecked(checked);
+	}
 }
 
 void Filler::addChatPinPolicy() {
@@ -2092,6 +2123,7 @@ void Filler::fillContextMenuActions() {
 	addToggleMuteSubmenu(false);
 	addKeywordAlerts();
 	addReadReceiptPolicy();
+	addGhostExceptionAction();
 	addChatPinPolicy();
 	addToggleUnreadMark();
 	addToggleTopicClosed();
@@ -2113,6 +2145,7 @@ void Filler::fillHistoryActions() {
 	addToggleMuteSubmenu(true);
 	addKeywordAlerts();
 	addReadReceiptPolicy();
+	addGhostExceptionAction();
 	addChatPinPolicy();
 	AyuUi::AddAyuGramActions(_peer, _thread, _controller, _addAction);
 	addCreateTopic();

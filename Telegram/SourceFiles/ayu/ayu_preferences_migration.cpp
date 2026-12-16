@@ -1,5 +1,6 @@
 // This is the source code of AyuGram for Desktop.
 #include "ayu/ayu_preferences_migration.h"
+#include "ayu/ghost_exceptions.h"
 
 #include "storage/details/storage_native_path.h"
 
@@ -225,14 +226,45 @@ std::optional<quint64> UserFromKey(std::string_view key) {
 		: std::nullopt;
 }
 
+bool ValidGhostIdList(const Json &value, quint64 limit, quint64 maxId) {
+	if (!value.is_array() || value.size() > limit) {
+		return false;
+	}
+	auto seen = std::set<quint64>();
+	for (const auto &entry : value) {
+		const auto id = Unsigned(entry);
+		if (!id || !*id || *id > maxId || !seen.emplace(*id).second) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool ValidGhostField(std::string_view key, const Json &value) {
+	if (key == "sendWithoutSound") {
+		return value.is_boolean() || InRange(value, 0, 2);
+	} else if (key == "ghostExceptionPeers") {
+		return value.is_array()
+			&& value.size() <= 10000
+			&& std::ranges::all_of(value, [](const Json &entry) {
+				const auto id = Unsigned(entry);
+				return id
+					&& Ayu::GhostExceptions::IsValidExceptionPeerId(*id);
+			});
+	} else if (key == "ghostExceptionFolders") {
+		return ValidGhostIdList(
+			value,
+			1000,
+			quint64(std::numeric_limits<int>::max()));
+	}
+	return In(kGhostBooleans, key) && value.is_boolean();
+}
+
 bool ValidGhost(const Json &ghost) {
-	return ghost.is_object() && std::ranges::all_of(ghost.items(), [](const auto &field) {
-		const auto &key = field.key();
-		const Json &value = field.value();
-		return (key == "sendWithoutSound")
-			? (value.is_boolean() || InRange(value, 0, 2))
-			: (In(kGhostBooleans, key) && value.is_boolean());
-	});
+	return ghost.is_object()
+		&& std::ranges::all_of(ghost.items(), [](const auto &field) {
+			return ValidGhostField(field.key(), field.value());
+		});
 }
 
 bool ValidMessageShot(const Json &shot) {

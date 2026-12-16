@@ -2402,6 +2402,8 @@ PRIVATE
     support/support_templates.h
     tde2e/tde2e_integration.cpp
     tde2e/tde2e_integration.h
+    test/test_ghost_exceptions.cpp
+    test/test_ghost_exceptions.h
     test/test_account_storage_migration.cpp
     test/test_activation.cpp
     test/test_activation.h
