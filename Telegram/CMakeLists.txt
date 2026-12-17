@@ -197,8 +197,6 @@ set(ayugram_files
         ayu/ui/ayu_logo.h
         ayu/ui/toasts.cpp
         ayu/ui/toasts.h
-        ayu/ui/ayu_screen_reader.cpp
-        ayu/ui/ayu_screen_reader.h
         ayu/ui/ayu_userpic.cpp
         ayu/ui/ayu_userpic.h
         ayu/ui/utils/ayu_profile_values.cpp
@@ -2402,6 +2400,8 @@ PRIVATE
     support/support_templates.h
     tde2e/tde2e_integration.cpp
     tde2e/tde2e_integration.h
+    test/test_accessibility.cpp
+    test/test_accessibility.h
     test/test_account_storage_migration.cpp
     test/test_activation.cpp
     test/test_activation.h
@@ -2617,6 +2617,8 @@ PRIVATE
     tgw/tgw_touch_lists.cpp
     tgw/tgw_wallet.cpp
     tgw/tgw_wallet.h
+    ui/accessibility/accessibility.cpp
+    ui/accessibility/accessibility.h
     ui/boxes/edit_invite_link_session.cpp
     ui/boxes/edit_invite_link_session.h
     ui/boxes/emoji_stake_box.cpp

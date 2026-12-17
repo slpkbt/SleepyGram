@@ -3090,6 +3090,14 @@ object_ptr<Ui::BoxContent> PrepareChooseRecipientBox(
 
 		using PeerListController::setSearchNoResultsText;
 
+		[[nodiscard]] bool rowCheckable(
+				not_null<PeerListRow*> row) const override {
+			const auto peer = row->peer();
+			return _selectable
+				&& !peer->isForum()
+				&& !peer->isMonoforum()
+				&& !JoinedCommunityChats(peer);
+		}
 		void rowClicked(not_null<PeerListRow*> row) override final {
 			if (!_selectable) {
 				return ChooseRecipientBoxController::rowClicked(row);
@@ -3472,6 +3480,27 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 
 		using PeerListController::setSearchNoResultsText;
 
+		[[nodiscard]] bool rowCheckable(
+				not_null<PeerListRow*> row) const override {
+			const auto peer = row->peer();
+			return delegate()->peerListSelectedRowsCount() > 0
+				&& !peer->isForum()
+				&& !peer->isMonoforum()
+				&& !JoinedCommunityChats(peer);
+		}
+		void rowToggleChecked(not_null<PeerListRow*> row) override {
+			const auto peer = row->peer();
+			const auto count = delegate()->peerListSelectedRowsCount();
+			if (showLockedError(row)
+				|| (count && (peer->isForum()
+					|| peer->isMonoforum()
+					|| JoinedCommunityChats(peer)))) {
+				return;
+			}
+			delegate()->peerListSetRowChecked(row, !row->checked());
+			_selectionChanges.fire({});
+			refreshSuggestionChecked();
+		}
 		void rowClicked(not_null<PeerListRow*> row) override final {
 			const auto count = delegate()->peerListSelectedRowsCount();
 			const auto forum = row->peer()->isForum();
@@ -3498,6 +3527,8 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 			if (_suggestionRow && itemId == _suggestionRow->id()) {
 				setSuggestionChecked(false);
 			}
+			_selectionChanges.fire({});
+			refreshSuggestionChecked();
 			return false;
 		}
 
@@ -3694,6 +3725,7 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 			suggestedChannel);
 		const auto controllerRaw = controller.get();
 		auto init = [=](not_null<ListBox*> box) {
+			box->setAccessibilityName(tr::lng_forward_choose(tr::now));
 			controllerRaw->setSearchNoResultsText(
 				tr::lng_bot_chats_not_found(tr::now));
 			const auto lastFilterId = box->lifetime().make_state<FilterId>(0);
@@ -4083,6 +4115,7 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 	) | rpl::on_next([=] {
 		const auto shown = state->controller->hasSelected();
 
+		state->box->refreshAccessibilityStructure();
 		state->box->clearButtons();
 		state->refreshStarsToSend();
 		if (shown) {

@@ -102,6 +102,7 @@ public:
 	[[nodiscard]] Ui::PeerUserpicView &ensureUserpicView();
 
 	[[nodiscard]] virtual QString generateName();
+	[[nodiscard]] QString accessibilityName();
 	[[nodiscard]] virtual QString generateShortName();
 	[[nodiscard]] virtual auto generatePaintUserpicCallback(
 		bool forceRound) -> PaintRoundImageCallback;
@@ -533,6 +534,13 @@ public:
 	void setShowFinishedCallback(Fn<void()> callback);
 
 	virtual void rowClicked(not_null<PeerListRow*> row) = 0;
+	[[nodiscard]] virtual bool rowCheckable(
+		not_null<PeerListRow*> row) const {
+		return false;
+	}
+	virtual void rowToggleChecked(not_null<PeerListRow*> row) {
+		rowClicked(row);
+	}
 	virtual void rowMiddleClicked(not_null<PeerListRow*> row) {
 	}
 	virtual void rowRightActionClicked(not_null<PeerListRow*> row) {
@@ -813,6 +821,8 @@ public:
 
 	~PeerListContent();
 
+	friend struct PeerListProvider;
+
 protected:
 	int resizeGetHeight(int newWidth) override;
 	void visibleTopBottomUpdated(
@@ -826,8 +836,14 @@ protected:
 	void mousePressEvent(QMouseEvent *e) override;
 	void mouseReleaseEvent(QMouseEvent *e) override;
 	void contextMenuEvent(QContextMenuEvent *e) override;
+	void keyPressEvent(QKeyEvent *e) override;
+	void focusInEvent(QFocusEvent *e) override;
+	void focusOutEvent(QFocusEvent *e) override;
 
 private:
+	[[nodiscard]] PeerListRow *a11yRowAt(int index) const;
+	[[nodiscard]] int a11yRowIndexOf(quint64 id) const;
+	void notifyAccessibilitySelection();
 	void refreshIndices();
 	void removeRowAtIndex(std::vector<std::unique_ptr<PeerListRow>> &from, int index);
 	void handleNameChanged(not_null<PeerData*> peer);
@@ -1245,6 +1261,8 @@ public:
 	void showFinished() override;
 
 	void appendQueryChangedCallback(Fn<void(QString)>);
+	void refreshAccessibilityStructure();
+	void setAccessibilityName(const QString &name);
 
 protected:
 	void prepare() override;

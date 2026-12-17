@@ -165,6 +165,10 @@ public:
 		std::optional<SpecialRowType> allowChooseSpecial);
 
 	Main::Session &session() const override;
+	[[nodiscard]] bool rowCheckable(
+		not_null<PeerListRow*>) const override {
+		return true;
+	}
 	void rowClicked(not_null<PeerListRow*> row) override;
 	bool isForeignRow(PeerListRowId itemId) override;
 	bool handleDeselectForeignRow(PeerListRowId itemId) override;
@@ -213,6 +217,10 @@ public:
 
 	Main::Session &session() const override;
 	void prepare() override;
+	[[nodiscard]] bool rowCheckable(
+		not_null<PeerListRow*>) const override {
+		return true;
+	}
 	void rowClicked(not_null<PeerListRow*> row) override;
 
 	[[nodiscard]] bool specialSelected() const;

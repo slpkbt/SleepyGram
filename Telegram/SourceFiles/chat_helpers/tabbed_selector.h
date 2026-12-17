@@ -198,6 +198,9 @@ public:
 	void showMenuWithDetails(SendMenu::Details details);
 	void setDropDown(bool dropDown);
 
+	QAccessible::Role accessibilityRole() override;
+	QString accessibilityName() override;
+
 	// Float player interface.
 	bool floatPlayerHandleWheelEvent(QEvent *e);
 	QRect floatPlayerAvailableRect() const;

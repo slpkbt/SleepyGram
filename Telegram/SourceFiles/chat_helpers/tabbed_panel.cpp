@@ -148,6 +148,16 @@ TabbedPanel::TabbedPanel(
 	hide();
 }
 
+// The top-level picker is positioned by hand; give it a role and delegate its
+// name so assistive technology can reach TabbedSelector through this parent.
+QAccessible::Role TabbedPanel::accessibilityRole() {
+	return QAccessible::Pane;
+}
+
+QString TabbedPanel::accessibilityName() {
+	return _selector->accessibilityName();
+}
+
 not_null<TabbedSelector*> TabbedPanel::selector() const {
 	return _selector;
 }

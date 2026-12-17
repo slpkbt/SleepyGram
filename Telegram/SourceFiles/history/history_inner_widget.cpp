@@ -4359,7 +4359,9 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 	}
 	using namespace HistoryView::Reactions;
 	const auto desiredPosition = e->globalPos();
-	const auto reactItem = Element::Hovered()
+	const auto reactItem = _dragStateItem
+		? _dragStateItem
+		: Element::Hovered()
 		? Element::Hovered()->data().get()
 		: Element::Moused()
 		? Element::Moused()->data().get()

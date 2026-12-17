@@ -15,6 +15,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/menu/menu_add_action_callback.h"
 #include "ui/rp_widget.h"
 
+// AyuGram includes
+#include "ui/accessibility/accessibility.h"
+
+
 class QPainter;
 
 namespace style {
@@ -59,7 +63,9 @@ struct ShowMenuRequest {
 	Ui::Menu::MenuCallback callback;
 };
 
-class List final : public Ui::RpWidget {
+class List final
+	: public Ui::RpWidget
+	, public Ui::Accessibility::Provider {
 public:
 	List(
 		not_null<QWidget*> parent,
@@ -105,6 +111,16 @@ public:
 	[[nodiscard]] bool toggledHidden() const;
 	void setToggledHidden(bool hiddenInstant, bool hiddenAnimated);
 
+	QAccessible::Role a11yRole() const override;
+	QString a11yName() const override;
+	QAccessible::State a11yState() const override;
+	int a11yChildCount() const override;
+	Ui::Accessibility::Child a11yChild(int index) const override;
+	int a11yIndexOfChild(quint64 id) const override;
+	QStringList a11yActions(quint64 id) const override;
+	void a11yDoAction(quint64 id, const QString &action) override;
+	quint64 a11yFocusedChild() const override;
+
 private:
 	struct Layout;
 	enum class State {
@@ -133,6 +149,9 @@ private:
 	void resizeEvent(QResizeEvent *e) override;
 	void paintEvent(QPaintEvent *e) override;
 	void wheelEvent(QWheelEvent *e) override;
+	void keyPressEvent(QKeyEvent *e) override;
+	void focusInEvent(QFocusEvent *e) override;
+	void focusOutEvent(QFocusEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
 	void mouseMoveEvent(QMouseEvent *e) override;
 	void mouseReleaseEvent(QMouseEvent *e) override;
@@ -170,7 +189,12 @@ private:
 		float64 line,
 		bool forUnread);
 
-	[[nodiscard]] Layout computeLayout();
+	[[nodiscard]] QRect accessibilityItemRect(int index) const;
+	void selectAccessibilityIndex(int index);
+	void activateAccessibilityIndex(int index);
+	void notifyAccessibilityFocus(quint64 id);
+
+	[[nodiscard]] Layout computeLayout() const;
 	[[nodiscard]] Layout computeLayout(float64 expanded) const;
 
 	const style::DialogsStoriesList &_st;

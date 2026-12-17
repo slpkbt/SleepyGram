@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/labels.h"
 #include "ui/widgets/scroll_area.h"
 #include "ui/widgets/popup_menu.h"
+#include "ui/widgets/menu/menu_item_base.h"
 #include "ui/widgets/shadow.h"
 #include "ui/wrap/vertical_layout.h"
 #include "ui/text/text_custom_emoji.h"
@@ -39,6 +40,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/call_delayed.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_chat.h"
+
+#include <QApplication>
 
 // AyuGram includes
 #include "ayu/ui/context_menu/context_menu.h"
@@ -278,6 +281,7 @@ Selector::Selector(
 , _skipx(countSkipLeft())
 , _skipy((st::reactStripHeight - st::reactStripSize) / 2) {
 	setMouseTracking(true);
+	setFocusPolicy(Qt::StrongFocus);
 
 	if (_about) {
 		_about->setClickHandlerFilter([=](const auto &...) {
@@ -287,6 +291,10 @@ Selector::Selector(
 	}
 
 	_useTransparency = child || Ui::Platform::TranslucentWindowsSupported();
+	if (auto menu = attachedMenu()) {
+		menu->installEventFilter(this);
+		menu->menu()->installEventFilter(this);
+	}
 }
 
 Selector::~Selector() = default;
@@ -832,6 +840,16 @@ void Selector::finishExpand() {
 	}
 	_scroll->show();
 	_list->afterShown();
+	base::call_delayed(0, this, [=] {
+		if (!_list || !_scroll || _scroll->isHidden()) {
+			return;
+		}
+		const auto focus = QApplication::focusWidget();
+		if (!focus || !_scroll->isAncestorOf(focus)) {
+			_list->setFocus(Qt::OtherFocusReason);
+		}
+	});
+	Ui::Accessibility::StructureChanged(this);
 	_show->session().api().updateCustomEmoji();
 }
 
@@ -841,7 +859,8 @@ void Selector::paintBubble(QPainter &p, int innerWidth) {
 
 void Selector::paintEvent(QPaintEvent *e) {
 	auto p = Painter(this);
-	if (_strip && _appearing && _useTransparency) {
+	if (_strip && _appearing && _useTransparency
+		&& !_expanded && !_expandScheduled) {
 		paintAppearing(p);
 	} else if (_strip && !_expanded) {
 		paintCollapsed(p);
@@ -851,6 +870,486 @@ void Selector::paintEvent(QPaintEvent *e) {
 	} else {
 		paintExpanded(p);
 	}
+}
+
+namespace {
+
+// Strip reactions are painted children; the encoded byte keeps their ids
+// stable while the quick row is rebuilt and lets actions resolve in O(1).
+constexpr auto kAccessibleKindShift = 56;
+constexpr auto kAccessibleIndexMask = quint64(0xFFFFFFFF);
+
+} // namespace
+
+// Collapsed quick reactions and the expanded panel are one tree: strip items
+// are virtual children, the scroll area stays a real child so its emoji grid
+// keeps its own accessible interface and focus handling.
+int Selector::accessibilityStripCount() const {
+	return _strip ? _strip->count() : 0;
+}
+
+int Selector::accessibilityScrollIndex() const {
+	return (_expanded && _scroll && !_scroll->isHidden())
+		? accessibilityStripCount()
+		: -1;
+}
+
+bool Selector::accessibilityEntryAt(
+		int flatIndex,
+		AccessibleEntry &result) const {
+	const auto stripCount = accessibilityStripCount();
+	if (flatIndex >= 0 && flatIndex < stripCount) {
+		result.kind = (_strip && _strip->isAddedButton(flatIndex))
+			? AccessibleKind::More
+			: AccessibleKind::Reaction;
+		result.index = flatIndex;
+		return true;
+	}
+	if (flatIndex == accessibilityScrollIndex()) {
+		result.kind = AccessibleKind::Scroll;
+		result.index = 0;
+		return true;
+	}
+	return false;
+}
+
+quint64 Selector::accessibilityId(const AccessibleEntry &entry) const {
+	return (quint64(quint8(entry.kind)) << kAccessibleKindShift)
+		| quint64(quint32(entry.index));
+}
+
+bool Selector::accessibilityEntryById(
+		quint64 id,
+		AccessibleEntry &result) const {
+	const auto kind = quint8(id >> kAccessibleKindShift);
+	const auto index = int(id & kAccessibleIndexMask);
+	const auto stripCount = accessibilityStripCount();
+	if (kind == quint8(AccessibleKind::Scroll)) {
+		if (index || accessibilityScrollIndex() < 0) {
+			return false;
+		}
+		result = { AccessibleKind::Scroll, 0 };
+		return true;
+	}
+	if (index < 0 || index >= stripCount || !_strip) {
+		return false;
+	}
+	const auto added = _strip->isAddedButton(index);
+	if (kind == quint8(AccessibleKind::More)) {
+		if (!added) {
+			return false;
+		}
+		result = { AccessibleKind::More, index };
+		return true;
+	}
+	if (kind != quint8(AccessibleKind::Reaction) || added) {
+		return false;
+	}
+	result = { AccessibleKind::Reaction, index };
+	return true;
+}
+
+QRect Selector::accessibilityRect(int index) const {
+	return QRect(
+		_inner.x() + _skipx + index * _size,
+		_inner.y() + _skipy - skipYBubbleUpShift(),
+		_size,
+		_size);
+}
+
+QString Selector::accessibilityReactionName(int index) const {
+	if (_strip && _strip->isAddedButton(index)) {
+		return tr::lng_stories_show_more(tr::now);
+	}
+	const auto id = _strip ? _strip->reactionIdAt(index) : Data::ReactionId();
+	auto name = QString();
+	for (const auto &reaction : _reactions.recent) {
+		if (reaction.id == id) {
+			name = reaction.title;
+			break;
+		}
+	}
+	if (name.isEmpty()) {
+		name = id.emoji();
+	}
+	if (name.isEmpty()) {
+		name = tr::lng_sr_chat_reaction_custom(tr::now);
+	}
+	const auto stripCount = accessibilityStripCount();
+	return u"%1, %2"_q.arg(
+		name,
+		Ui::Accessibility::Position(index + 1, stripCount));
+}
+
+QAccessible::Role Selector::a11yRole() const {
+	return QAccessible::Grouping;
+}
+
+QString Selector::a11yName() const {
+	return tr::lng_manage_peer_reactions(tr::now);
+}
+
+QAccessible::State Selector::a11yState() const {
+	auto state = QAccessible::State();
+	state.focusable = true;
+	state.focused = hasFocus();
+	return state;
+}
+
+int Selector::a11yChildCount() const {
+	return accessibilityStripCount()
+		+ (accessibilityScrollIndex() >= 0 ? 1 : 0);
+}
+
+Ui::Accessibility::Child Selector::a11yChild(int index) const {
+	AccessibleEntry entry;
+	if (!accessibilityEntryAt(index, entry)) {
+		return {};
+	}
+	auto result = Ui::Accessibility::Child();
+	result.id = accessibilityId(entry);
+	if (entry.kind == AccessibleKind::Scroll) {
+		result.widget = _scroll;
+		result.role = QAccessible::Client;
+		return result;
+	}
+	result.role = QAccessible::Button;
+	result.name = accessibilityReactionName(entry.index);
+	result.rect = accessibilityRect(entry.index);
+	result.actions = {
+		QAccessibleActionInterface::pressAction(),
+		QAccessibleActionInterface::setFocusAction(),
+	};
+	result.state.focusable = true;
+	result.state.disabled = false;
+	result.state.expandable = (entry.kind == AccessibleKind::More);
+	result.state.expanded = (entry.kind == AccessibleKind::More) && _expanded;
+	const auto selected = _strip
+		&& (_strip->selectedIndex() == entry.index)
+		&& hasFocus();
+	result.state.selected = selected;
+	result.state.focused = selected;
+	return result;
+}
+
+int Selector::a11yIndexOfChild(quint64 id) const {
+	AccessibleEntry entry;
+	if (!accessibilityEntryById(id, entry)) {
+		return -1;
+	}
+	return (entry.kind == AccessibleKind::Scroll)
+		? accessibilityScrollIndex()
+		: entry.index;
+}
+
+QStringList Selector::a11yActions(quint64 id) const {
+	AccessibleEntry entry;
+	if (id == 0 || !accessibilityEntryById(id, entry)) {
+		return {};
+	}
+	return {
+		QAccessibleActionInterface::pressAction(),
+		QAccessibleActionInterface::setFocusAction(),
+	};
+}
+
+quint64 Selector::a11yFocusedChild() const {
+	const auto focus = QApplication::focusWidget();
+	if (_scroll && focus && _scroll->isAncestorOf(focus)) {
+		return accessibilityId({ AccessibleKind::Scroll, 0 });
+	}
+	if (hasFocus() && _strip) {
+		const auto index = _strip->selectedIndex();
+		if (index >= 0 && index < accessibilityStripCount()) {
+			return accessibilityId({
+				_strip->isAddedButton(index)
+					? AccessibleKind::More
+					: AccessibleKind::Reaction,
+				index,
+			});
+		}
+	}
+	return 0;
+}
+
+int Selector::accessibilitySelectedIndex() const {
+	if (!_strip) {
+		return -1;
+	}
+	const auto index = _strip->selectedIndex();
+	return (index >= 0 && index < accessibilityStripCount()) ? index : -1;
+}
+
+void Selector::notifyAccessibilityFocus(quint64 id) {
+	Ui::Accessibility::FocusChanged(this, id);
+	Ui::Accessibility::StateChanged(this, id);
+}
+
+void Selector::selectAccessibilityIndex(int index) {
+	AccessibleEntry entry;
+	if (!accessibilityEntryAt(index, entry)) {
+		return;
+	}
+	const auto id = accessibilityId(entry);
+	if (entry.kind == AccessibleKind::Scroll) {
+		if (_list) {
+			_list->setFocus(Qt::OtherFocusReason);
+		} else if (_scroll) {
+			_scroll->setFocus(Qt::OtherFocusReason);
+		}
+		Ui::Accessibility::FocusChanged(this, id);
+		return;
+	}
+	const auto hadFocus = hasFocus();
+	setSelected(entry.index);
+	if (!hadFocus) {
+		setFocus(Qt::OtherFocusReason);
+	} else {
+		notifyAccessibilityFocus(id);
+	}
+}
+
+void Selector::activateAccessibilityIndex(int index) {
+	AccessibleEntry entry;
+	if (!accessibilityEntryAt(index, entry)) {
+		return;
+	}
+	if (entry.kind == AccessibleKind::Scroll) {
+		selectAccessibilityIndex(index);
+		return;
+	}
+	setSelected(entry.index);
+	if (entry.kind == AccessibleKind::More) {
+		expand();
+		return;
+	}
+	if (!_strip) {
+		return;
+	}
+	const auto selected = _strip->selected();
+	if (const auto id = std::get_if<Data::ReactionId>(&selected)) {
+		if (!id->empty()) {
+			_chosen.fire(lookupChosen(*id));
+		}
+	}
+}
+
+void Selector::a11yDoAction(quint64 id, const QString &action) {
+	AccessibleEntry entry;
+	if (!accessibilityEntryById(id, entry)) {
+		return;
+	}
+	const auto index = a11yIndexOfChild(id);
+	if (action == QAccessibleActionInterface::setFocusAction()) {
+		if (index >= 0) {
+			selectAccessibilityIndex(index);
+		}
+	} else if (action == QAccessibleActionInterface::pressAction()) {
+		if (index >= 0) {
+			selectAccessibilityIndex(index);
+			activateAccessibilityIndex(index);
+		}
+	}
+}
+
+// Arrow keys move within the quick strip; Enter/Space chooses the reaction or
+// expands the panel, after which focus moves into the emoji grid/search field.
+Ui::PopupMenu *Selector::attachedMenu() const {
+	return dynamic_cast<Ui::PopupMenu*>(parentWidget());
+}
+
+void Selector::focusMenuItem(bool first) {
+	auto menu = attachedMenu();
+	if (!menu || !menu->menu()) {
+		return;
+	}
+	const auto &actions = menu->menu()->actions();
+	auto target = -1;
+	if (first) {
+		for (auto i = 0, count = int(actions.size()); i != count; ++i) {
+			const auto item = menu->menu()->itemForAction(actions[i]);
+			if (item && item->isEnabled()) {
+				target = i;
+				break;
+			}
+		}
+	} else {
+		for (auto i = int(actions.size()) - 1; i >= 0; --i) {
+			const auto item = menu->menu()->itemForAction(actions[i]);
+			if (item && item->isEnabled()) {
+				target = i;
+				break;
+			}
+		}
+	}
+	if (target >= 0) {
+		menu->menu()->setSelected(target, false);
+	}
+}
+
+bool Selector::eventFilter(QObject *watched, QEvent *e) {
+	if (e->type() != QEvent::KeyPress) {
+		return RpWidget::eventFilter(watched, e);
+	}
+	auto menu = attachedMenu();
+	if (!menu || !_strip || _expanded || _expandScheduled) {
+		return RpWidget::eventFilter(watched, e);
+	}
+	const auto isMenu = (watched == menu || watched == menu->menu());
+	if (!isMenu) {
+		return RpWidget::eventFilter(watched, e);
+	}
+	auto key = static_cast<QKeyEvent*>(e);
+	if (key->key() == Qt::Key_Tab) {
+		if (accessibilityStripCount() > 0) {
+			if (accessibilitySelectedIndex() < 0) {
+				setSelected(0);
+			}
+			setFocus(Qt::TabFocusReason);
+			key->accept();
+			return true;
+		}
+	} else if (key->key() == Qt::Key_Up || key->key() == Qt::Key_Down) {
+		const auto &actions = menu->menu()->actions();
+		const auto selected = menu->menu()->findSelectedAction();
+		auto first = -1, last = -1, current = -1;
+		for (auto i = 0, count = int(actions.size()); i != count; ++i) {
+			const auto item = menu->menu()->itemForAction(actions[i]);
+			if (!item || !item->isEnabled()) {
+				continue;
+			}
+			if (first < 0) {
+				first = i;
+			}
+			last = i;
+			if (item == selected) {
+				current = i;
+			}
+		}
+		const auto down = (key->key() == Qt::Key_Down);
+		if (accessibilityStripCount() > 0
+			&& ((down && current == last) || (!down && current == first))) {
+			setSelected(0);
+			setFocus(Qt::TabFocusReason);
+			key->accept();
+			return true;
+		}
+	}
+	return RpWidget::eventFilter(watched, e);
+}
+
+void Selector::keyPressEvent(QKeyEvent *e) {
+	if (auto menu = attachedMenu(); menu && _strip
+		&& !_expanded && !_expandScheduled) {
+		switch (e->key()) {
+		case Qt::Key_Tab:
+			focusMenuItem(true);
+			e->accept();
+			return;
+		case Qt::Key_Up:
+			focusMenuItem(false);
+			e->accept();
+			return;
+		case Qt::Key_Down:
+			focusMenuItem(true);
+			e->accept();
+			return;
+		case Qt::Key_Escape:
+			menu->hideMenu();
+			e->accept();
+			return;
+		}
+	}
+	if (_expanded && _list && _scroll && !_scroll->isHidden()
+		&& (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down)) {
+		_list->setFocus(Qt::OtherFocusReason);
+		auto copy = QKeyEvent(
+			e->type(),
+			e->key(),
+			e->modifiers(),
+			e->text(),
+			e->isAutoRepeat());
+		QCoreApplication::sendEvent(_list, &copy);
+		if (copy.isAccepted()) {
+			e->accept();
+		}
+		return;
+	}
+	const auto count = accessibilityStripCount();
+	if (!count || !_strip) {
+		RpWidget::keyPressEvent(e);
+		return;
+	}
+	auto target = accessibilitySelectedIndex();
+	if (target < 0) {
+		target = 0;
+	}
+	switch (e->key()) {
+	case Qt::Key_Left:
+		target = std::clamp(target - (rtl() ? -1 : 1), 0, count - 1);
+		break;
+	case Qt::Key_Right:
+		target = std::clamp(target + (rtl() ? -1 : 1), 0, count - 1);
+		break;
+	case Qt::Key_Home:
+		target = 0;
+		break;
+	case Qt::Key_End:
+		target = count - 1;
+		break;
+	case Qt::Key_Return:
+	case Qt::Key_Enter:
+	case Qt::Key_Space: {
+		const auto current = accessibilitySelectedIndex();
+		activateAccessibilityIndex(current >= 0 ? current : 0);
+		e->accept();
+		return;
+	}
+	default:
+		RpWidget::keyPressEvent(e);
+		return;
+	}
+	selectAccessibilityIndex(target);
+	e->accept();
+}
+
+void Selector::focusInEvent(QFocusEvent *e) {
+	RpWidget::focusInEvent(e);
+	if ((_expanded || _expandScheduled)
+		&& _list
+		&& _scroll
+		&& !_scroll->isHidden()) {
+		base::call_delayed(0, this, [=] {
+			if (_list && _scroll && !_scroll->isHidden()) {
+				_list->setFocus(Qt::OtherFocusReason);
+			}
+		});
+		return;
+	}
+	if (accessibilitySelectedIndex() < 0 && accessibilityStripCount() > 0) {
+		setSelected(0);
+	}
+	base::call_delayed(0, this, [=] {
+		if (!hasFocus()) {
+			return;
+		}
+		AccessibleEntry entry;
+		const auto index = accessibilitySelectedIndex();
+		if (index >= 0 && accessibilityEntryAt(index, entry)) {
+			Ui::Accessibility::FocusChanged(this, accessibilityId(entry));
+		} else {
+			Ui::Accessibility::FocusChanged(this);
+		}
+	});
+}
+
+void Selector::focusOutEvent(QFocusEvent *e) {
+	RpWidget::focusOutEvent(e);
+	const auto focus = QApplication::focusWidget();
+	if (!(_scroll && focus && _scroll->isAncestorOf(focus))) {
+		Ui::Accessibility::FocusChanged(this);
+	}
+	update();
 }
 
 void Selector::showEvent(QShowEvent *e) {
@@ -1006,6 +1505,7 @@ void Selector::expand() {
 	const auto additional = _specialExpandTopSkip + additionalBottom;
 	const auto additionalTop = _expandDown ? _topAddOnExpand : 0;
 	if (additionalBottom < 0 || additional <= 0) {
+		_expandScheduled = false;
 		return;
 	} else if (additionalBottom > 0 || additionalTop > 0) {
 		setGeometry(

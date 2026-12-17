@@ -229,6 +229,19 @@ int Strip::count() const {
 	return _icons.size();
 }
 
+bool Strip::isAddedButton(int index) const {
+	const auto valid = index >= 0 && index < int(_icons.size());
+	return valid && (_icons[index].added != AddedButton::None);
+}
+
+Data::ReactionId Strip::reactionIdAt(int index) const {
+	return (index >= 0
+		&& index < int(_icons.size())
+		&& _icons[index].added == AddedButton::None)
+		? _icons[index].id
+		: Data::ReactionId();
+}
+
 bool Strip::onlyAddedButton() const {
 	return (_icons.size() == 1)
 		&& (_icons.front().added != AddedButton::None);
